@@ -71,6 +71,8 @@ export interface ExerciseView {
   cases: Array<{ expr: string; goal: string | null }>;
   /** How many answers `runExercise` takes. */
   answers: number;
+  /** Whether a run draws something: its results have a `picture`. */
+  pictured: boolean;
 }
 
 export type ExerciseStatus = "pass" | "wrong" | "error" | "timeout" | "unavailable" | "incomplete";
@@ -99,6 +101,8 @@ export interface ExerciseResult {
   rating: number | null;
   /** The card's why, once a pass has earned it. */
   explain: string | null;
+  /** What the code draws, as a PNG in base64: HTML only. Never part of the verdict. */
+  picture: string | null;
 }
 
 export interface ExerciseReveal {
@@ -213,6 +217,7 @@ export function exerciseView(ex: Exercise): ExerciseView {
     parts,
     cases: ex.cases.map((c) => ({ expr: c.expr, goal: predict ? null : c.goal })),
     answers: predict ? ex.cases.length : blank,
+    pictured: ex.lang === "html",
   };
 }
 
@@ -249,6 +254,7 @@ function fromSandbox(run: SandboxResult, cases: ExerciseCaseResult[], error: str
     durationMs: run.durationMs,
     rating: status === "pass" ? PASS_RATING : null,
     explain: null,
+    picture: run.report?.picture ?? null,
   };
 }
 
@@ -272,6 +278,7 @@ function hideUnlessPassed(result: ExerciseResult): ExerciseResult {
     ...result,
     output: "",
     stderr: "",
+    picture: null,
     cases: result.cases.map((c) => ({ ...c, actual: null })),
   };
 }
@@ -285,6 +292,7 @@ const emptyResult = (status: ExerciseStatus): ExerciseResult => ({
   durationMs: 0,
   rating: null,
   explain: null,
+  picture: null,
 });
 
 /** One try at a card. Refuses nothing: a wrong answer is an answer. `signal` stops a run nobody waits for. */
@@ -304,6 +312,24 @@ export async function revealExercise(ex: Exercise): Promise<ExerciseReveal> {
   const answers = ex.kind === "predict" ? ex.cases.map((c) => c.goal) : blanksOf(ex.source);
   const result = await runCases(ex.lang, filled(ex.source, answers), ex.cases);
   return { result: { ...result, rating: null }, explain: ex.explain, answers, rating: GIVE_UP_RATING };
+}
+
+/** By the exercise: a target is the same until the card changes. A server's life of them is small. */
+const targets = new Map<string, string>();
+
+/**
+ * What a card's solution draws, to answer towards: its goal, as the cases' goals
+ * are, and in plain sight like them. Null for a prediction, whose picture is its
+ * answer, and for a language that draws nothing. A run that failed isn't kept.
+ */
+export async function exerciseTarget(ex: Exercise): Promise<string | null> {
+  if (ex.kind === "predict" || ex.lang !== "html") return null;
+  const key = JSON.stringify(ex);
+  const known = targets.get(key);
+  if (known != null) return known;
+  const { picture } = (await revealExercise(ex)).result;
+  if (picture != null) targets.set(key, picture);
+  return picture;
 }
 
 /** What a dry run of an exercise found (check_code_card; every write runs it too). */
@@ -352,7 +378,7 @@ export async function checkExercise(ex: Exercise): Promise<ExerciseCheck> {
     if (ex.kind !== "predict") {
       const nothing = runnerFor(ex.lang).nothing;
       const empty = await runCases(ex.lang, filled(ex.source, blanksOf(ex.source).map(() => nothing)), ex.cases);
-      if (empty.status === "pass") problems.push(`it passes with every blank empty (${runnerFor(ex.lang).nothing}), so it asks nothing`);
+      if (empty.status === "pass") problems.push(`it passes with every blank empty${nothing === "" ? "" : ` (${nothing})`}, so it asks nothing`);
     }
   }
   return { ok: problems.length === 0, problems, solution: result, sides };

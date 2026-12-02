@@ -2,7 +2,7 @@ import { spawn } from "child_process";
 import { mkdtemp, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
-import { runnerFor, type Lang, type Runner } from "./exercise-runners.js";
+import { runnerFor, type Lang, type Limits, type Runner } from "./exercise-runners.js";
 
 /**
  * Runs a code card's code, with nothing to reach.
@@ -26,21 +26,22 @@ import { runnerFor, type Lang, type Runner } from "./exercise-runners.js";
  * One process per run, about 60 ms for Ruby, Python and JavaScript: fast enough
  * to run at every pause in the typing, and cheap enough not to keep an
  * interpreter around that one run could leave in a bad state. TypeScript (the
- * compiler's start) and Postgres (WASM) take a second or two. What differs per
+ * compiler's start), Postgres (WASM) and HTML (Chromium) take about half a second. What differs per
  * language is in exercise-runners.ts.
  */
 
 /** What is kept of each stream. More than this is a loop, not an answer. */
 const MAX_OUTPUT_BYTES = 64 * 1024;
-/** Every shown value is cut in the harness, so only a very odd card gets here. */
-const MAX_VERDICT_BYTES = 1024 * 1024;
-const TMPFS_BYTES = 16 * 1024 * 1024;
-const MEMORY_BYTES = 2 * 1024 * 1024 * 1024;
-const MAX_PROCESSES = 64;
+/** Every shown value is cut in the harness; a page's picture is not, and noise compresses badly. */
+const MAX_VERDICT_BYTES = 4 * 1024 * 1024;
+/** A runner can loosen these for itself (Chromium can't start under them). */
+const LIMITS: Limits = { memory: `--as=${2 * 1024 * 1024 * 1024}`, processes: 64, tmpfs: 16 * 1024 * 1024 };
 
 export interface SandboxReport {
   error: string | null;
   cases: Array<{ pass: boolean; actual: string | null; goal: string | null; error: string | null }>;
+  /** The page, as a PNG in base64: only HTML has one. */
+  picture?: string;
 }
 
 export interface SandboxResult {
@@ -54,6 +55,7 @@ export interface SandboxResult {
 }
 
 function bubblewrapArgv(runner: Runner, bin: string, extra: string[], workDir: string): string[] {
+  const limits = { ...LIMITS, ...runner.limits };
   return [
     "--unshare-all",
     "--die-with-parent",
@@ -72,14 +74,14 @@ function bubblewrapArgv(runner: Runner, bin: string, extra: string[], workDir: s
     // size, and the rest of /dev, device nodes only, is read-only. Writing to
     // /dev/null still works on a read-only mount.
     "--dev", "/dev",
-    "--size", String(TMPFS_BYTES), "--tmpfs", "/dev/shm",
+    "--size", String(limits.tmpfs), "--tmpfs", "/dev/shm",
     "--remount-ro", "/dev",
-    "--size", String(TMPFS_BYTES), "--tmpfs", "/tmp",
+    "--size", String(limits.tmpfs), "--tmpfs", "/tmp",
     "--ro-bind", workDir, "/exercise",
     "--chdir", "/tmp",
     ...runner.binds(bin),
     ...extra,
-    "/usr/bin/prlimit", `--as=${MEMORY_BYTES}`, `--nproc=${MAX_PROCESSES}`, `--fsize=${TMPFS_BYTES}`, "--core=0",
+    "/usr/bin/prlimit", limits.memory, `--nproc=${limits.processes}`, `--fsize=${limits.tmpfs}`, "--core=0",
     bin, ...runner.args,
   ];
 }

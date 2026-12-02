@@ -14,10 +14,11 @@ import { promisify } from "util";
  * Every harness does the same: evaluate the source, then each case's expression
  * and goal, compare them as values the language's own way, and write
  * `{error, cases: [{pass, actual, goal, error}]}` to fd 3. A syntax or type error
- * in the source is `error`, which stops before any case.
+ * in the source is `error`, which stops before any case. HTML's adds `picture`, the
+ * page as a PNG in base64.
  */
 
-export const LANGS = ["ruby", "python", "javascript", "typescript", "postgres"] as const;
+export const LANGS = ["ruby", "python", "javascript", "typescript", "postgres", "html"] as const;
 export type Lang = (typeof LANGS)[number];
 
 export interface Runner {
@@ -39,6 +40,15 @@ export interface Runner {
   comment: string;
   /** What a blank holds when nothing is typed: a card passing with it asks nothing. */
   nothing: string;
+  /** Its own limits, where the sandbox's would stop it from starting at all. */
+  limits?: Partial<Limits>;
+}
+
+/** What a run may use. `memory` is prlimit's own option, as what to cap differs. */
+export interface Limits {
+  memory: string;
+  processes: number;
+  tmpfs: number;
 }
 
 // ---- finding an interpreter -----------------------------------------------------
@@ -421,6 +431,173 @@ for (let at = 0; at < text.length; ) at += fs.writeSync(3, text, at);
 process.exit(0);
 `;
 
+// ---- HTML and CSS --------------------------------------------------------------------
+
+/** The page's size in CSS pixels: every card's picture is the same, so two can be compared by eye. */
+export const PAGE = { width: 400, height: 240 };
+
+/**
+ * Chromium's own binary. Not /usr/bin/chromium: that is a shell script which reads
+ * the user's flags, and the sandbox has no home to read them from.
+ */
+function chromiumPath(): string {
+  const given = process.env.FLASHCARD_CHROMIUM;
+  return given != null && given !== "" ? given : "/usr/lib/chromium/chromium";
+}
+
+/**
+ * A page in a real browser: the source is HTML, its CSS in a <style>, and a case's
+ * expr and goal are JavaScript evaluated in the page once it has loaded. Two helpers
+ * are there for what CSS cards ask: `box(selector)` is where an element ended up
+ * ({x, y, width, height}, whole pixels), `css(selector, property)` the computed
+ * value. The layout is what is compared, so any CSS that gets there passes. Pictures
+ * are for looking at and never compared: a font or a Chromium update moves pixels.
+ *
+ * Driven over the debugging pipe, not --dump-dom: the cases stay out of the page
+ * (which could read them), an error in one is that case's, and the values and the
+ * picture come from one run. Only plain values are compared. A DOM element, a DOMRect
+ * or a Map copies out of the page as {}, and every one would equal every other.
+ *
+ * Chromium's own sandbox is off because it can't nest in bubblewrap's, which holds
+ * the page instead: no network, no home.
+ */
+const HTML_HARNESS = (chromium: string): string => String.raw`
+${JS_CORE}
+const { spawn } = require("node:child_process");
+const input = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+
+const browser = spawn(${JSON.stringify(chromium)}, [
+  "--headless", "--no-sandbox", "--disable-gpu", "--no-first-run", "--hide-scrollbars",
+  "--js-flags=--max-old-space-size=256", "--user-data-dir=/tmp/profile", "--remote-debugging-pipe", "about:blank",
+], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], env: { PATH: "/usr/bin", LANG: "C.UTF-8", HOME: "/tmp" } });
+
+const waiting = new Map();
+const listeners = new Map();
+let lastId = 0;
+let unread = "";
+browser.stdio[4].setEncoding("utf8");
+browser.stdio[4].on("data", (chunk) => {
+  const messages = (unread + chunk).split("\0");
+  unread = messages.pop();
+  for (const text of messages) {
+    const m = JSON.parse(text);
+    if (m.id === undefined) { (listeners.get(m.method) ?? (() => {}))(m.params); continue; }
+    const { resolve, reject } = waiting.get(m.id);
+    waiting.delete(m.id);
+    if (m.error) reject(new Error(m.error.message)); else resolve(m.result);
+  }
+});
+// Nothing to report then: the run ends without a verdict, and the sandbox says so.
+browser.on("error", (e) => { console.error("could not start Chromium: " + e.message); process.exit(1); });
+browser.on("exit", () => { console.error("Chromium ended early"); process.exit(1); });
+browser.stdio[3].on("error", () => {});
+
+let sessionId;
+function send(method, params = {}) {
+  return new Promise((resolve, reject) => {
+    const id = ++lastId;
+    waiting.set(id, { resolve, reject });
+    browser.stdio[3].write(JSON.stringify({ id, method, params, sessionId }) + "\0");
+  });
+}
+
+// The message without its stack; a thrown string has no description.
+const thrown = ({ exception, text }) =>
+  exception?.description?.split("\n    at ")[0] ?? (exception?.value !== undefined ? String(exception.value) : text);
+
+// Runs in the page, on an object about to be copied out of it.
+const plainOrThrow = ${JSON.stringify(`function () {
+  const check = (v) => {
+    if (v === null || ["string", "boolean"].includes(typeof v) || Number.isFinite(v)) return;
+    const kind = Object.prototype.toString.call(v).slice(8, -1);
+    if (!["Object", "Array"].includes(kind)) throw new TypeError("a " + kind + " can't be compared: ask for numbers, strings, plain objects or arrays");
+    Object.values(v).forEach(check);
+  };
+  check(this);
+  return this;
+}`)};
+
+// In parentheses first, so that { a: 1 } is an object and not a block.
+async function valueOf(code) {
+  const compiled = await send("Runtime.compileScript", { expression: "(" + code + "\n)", sourceURL: "", persistScript: false });
+  const expression = compiled.exceptionDetails ? code : "(" + code + "\n)";
+  const { result, exceptionDetails } = await send("Runtime.evaluate", { expression, awaitPromise: true });
+  if (exceptionDetails) return { error: thrown(exceptionDetails) };
+  if (result.type === "undefined") return { value: undefined };
+  if (result.unserializableValue !== undefined) {
+    const text = result.unserializableValue;
+    return { value: text.endsWith("n") ? BigInt(text.slice(0, -1)) : Number(text) };
+  }
+  if (result.objectId === undefined) return { value: result.value };
+  const copy = await send("Runtime.callFunctionOn", { objectId: result.objectId, functionDeclaration: plainOrThrow, returnByValue: true });
+  return copy.exceptionDetails ? { error: thrown(copy.exceptionDetails) } : { value: copy.result.value };
+}
+
+async function judgeInPage(item, i) {
+  const actual = await valueOf(item.expr);
+  if (actual.error) return { pass: false, actual: null, goal: null, error: "case " + (i + 1) + ": " + actual.error };
+  const goal = await valueOf(item.goal);
+  if (goal.error) return { pass: false, actual: shown(actual.value), goal: null, error: "goal " + (i + 1) + ": " + goal.error };
+  return { pass: util.isDeepStrictEqual(actual.value, goal.value), actual: shown(actual.value), goal: shown(goal.value), error: null };
+}
+
+const HELPERS = ${JSON.stringify(`
+  (() => {
+    const find = (selector) => {
+      const el = document.querySelector(selector);
+      if (!el) throw new Error("nothing matches " + selector);
+      return el;
+    };
+    // + 0: Math.round(-0.3) is -0, which is not 0 to a strict comparison.
+    globalThis.box = (selector) => {
+      const r = find(selector).getBoundingClientRect();
+      return { x: Math.round(r.x) + 0, y: Math.round(r.y) + 0, width: Math.round(r.width), height: Math.round(r.height) };
+    };
+    globalThis.css = (selector, property) => getComputedStyle(find(selector)).getPropertyValue(property);
+  })()`)};
+
+async function main() {
+  const { targetInfos } = await send("Target.getTargets");
+  const page = targetInfos.find((t) => t.type === "page");
+  const { targetId } = page ?? (await send("Target.createTarget", { url: "about:blank" }));
+  ({ sessionId } = await send("Target.attachToTarget", { targetId, flatten: true }));
+
+  let error = null;
+  listeners.set("Runtime.exceptionThrown", (p) => { error ??= thrown(p.exceptionDetails); });
+  listeners.set("Runtime.consoleAPICalled", (p) => {
+    console.log(p.args.map((a) => (a.value !== undefined ? String(a.value) : (a.description ?? a.type))).join(" "));
+  });
+  // A dialog holds the page until it is answered, and nobody is there to.
+  listeners.set("Page.javascriptDialogOpening", () => send("Page.handleJavaScriptDialog", { accept: true }));
+  listeners.set("Inspector.targetCrashed", () => { console.error("the page crashed: out of memory?"); process.exit(1); });
+  await send("Runtime.enable");
+  await send("Page.enable");
+  await send("Inspector.enable");
+  await send("Emulation.setDeviceMetricsOverride", { width: ${PAGE.width}, height: ${PAGE.height}, deviceScaleFactor: 2, mobile: false });
+
+  // Standards mode, whatever the card left out: quirks mode is not what CSS is learned for.
+  const doctype = /^\s*<!doctype/i.test(input.source) ? "" : "<!doctype html>";
+  fs.writeFileSync("/tmp/page.html", String.fromCharCode(0xfeff) + doctype + input.source);
+  const loaded = new Promise((resolve) => listeners.set("Page.loadEventFired", resolve));
+  await send("Page.navigate", { url: "file:///tmp/page.html" });
+  await loaded;
+
+  // Before the cases: one may change the page, and the picture is of what was written.
+  const { data } = await send("Page.captureScreenshot", { format: "png" });
+  const cases = [];
+  if (error === null) {
+    await send("Runtime.evaluate", { expression: HELPERS });
+    for (let i = 0; i < input.cases.length; i++) cases.push(await judgeInPage(input.cases[i], i));
+  }
+  return { error, cases, picture: data };
+}
+
+main().then(
+  (r) => { report(r); process.exit(0); },
+  (e) => { report({ error: "the browser failed: " + e.message, cases: [] }); process.exit(0); },
+);
+`;
+
 // ---- the table ---------------------------------------------------------------------------
 
 /** Node ends up with room for TypeScript's compiler and the WASM, and no more. */
@@ -543,6 +720,24 @@ function makeRunner(lang: Lang): Runner {
         nothing: "NULL",
       };
     }
+    case "html":
+      return {
+        file: "harness.cjs",
+        harness: HTML_HARNESS(chromiumPath()),
+        // Node drives it; without Chromium there is nothing to drive.
+        locate: () => access(chromiumPath()).then(locateNode, () => null),
+        missing: "no Chromium found: install chromium, or set FLASHCARD_CHROMIUM to its binary",
+        binds: (bin) => [...prefixBinds(bin), ...prefixBinds(chromiumPath()), "--ro-bind-try", "/etc/fonts", "/etc/fonts", "--ro-bind-try", "/var/cache/fontconfig", "/var/cache/fontconfig"],
+        args: [...NODE_ARGS, "/exercise/harness.cjs", "/exercise/input.json"],
+        timeoutMs: 10_000,
+        // The cases are JavaScript.
+        comment: "//",
+        // A missing declaration, or missing markup: neither language has a nil.
+        nothing: "",
+        // Chromium reserves far more address space than it uses and dies under a cap
+        // on that, so what each process writes to is capped. It starts more threads than 64.
+        limits: { memory: `--data=${1024 * 1024 * 1024}`, processes: 256, tmpfs: 128 * 1024 * 1024 },
+      };
     default:
       // A card from a newer machine, or edited by hand: said as a runner that isn't there.
       return {

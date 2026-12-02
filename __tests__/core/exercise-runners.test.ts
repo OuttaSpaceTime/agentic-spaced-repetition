@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkExercise, exerciseSides, runExercise, type Exercise } from "../../src/core/exercises.js";
+import { checkExercise, exerciseSides, exerciseTarget, exerciseView, revealExercise, runExercise, type Exercise } from "../../src/core/exercises.js";
 import { runSandboxed } from "../../src/core/exercise-sandbox.js";
 
 /**
@@ -41,6 +41,15 @@ const postgres: Exercise = {
   source:
     "CREATE TABLE t (n int);\nINSERT INTO t VALUES (1), (2), (3);\nCREATE VIEW big AS SELECT n FROM t {{c1::WHERE n > 1}};",
   cases: [{ expr: "SELECT n FROM big ORDER BY n", goal: "[[2], [3]]" }],
+};
+
+const html: Exercise = {
+  ...base,
+  kind: "fill",
+  lang: "html",
+  source:
+    "<style>\n.row { display: flex; width: 300px; {{c1::justify-content: space-between}}; }\n.row div { width: 50px; height: 50px; background: teal; }\n</style>\n<div class=\"row\"><div></div><div></div><div id=\"c\"></div></div>",
+  cases: [{ expr: "box('#c').x - box('.row').x", goal: "250" }],
 };
 
 describe("ruby", () => {
@@ -246,4 +255,121 @@ it("a card with a language this server doesn't have is unavailable, not a crash"
 it("a card without a lang runs as Ruby, as the first code cards did", async () => {
   const res = await runSandboxed({ source: "", cases: [{ expr: "[1, 2].sum", goal: "3" }] });
   expect(res.report?.cases[0].pass).toBe(true);
+});
+
+describe("html", () => {
+  const PNG = /^iVBORw0KGgo/;
+
+  it("compares where things end up, so any CSS that gets there passes", async () => {
+    const right = await runExercise(html, ["justify-content: space-between"]);
+    expect(right.status).toBe("pass");
+    expect(right.picture).toMatch(PNG);
+    expect((await runExercise(html, ["gap: 75px"])).status).toBe("pass");
+    const wrong = await runExercise(html, ["justify-content: center"]);
+    expect(wrong.status).toBe("wrong");
+    expect(wrong.cases[0].actual).toBe("175");
+  }, 20_000);
+
+  it("draws what was typed, and the solution as the target", async () => {
+    expect(exerciseView(html).pictured).toBe(true);
+    const target = await exerciseTarget(html);
+    expect(target).toMatch(PNG);
+    expect((await runExercise(html, ["justify-content: space-between"])).picture).toBe(target);
+    expect((await runExercise(html, ["color: red"])).picture).not.toBe(target);
+    expect((await revealExercise(html)).result.picture).toBe(target);
+  }, 20_000);
+
+  it("a prediction has no target, and no picture until it is right", async () => {
+    const predict: Exercise = { ...html, kind: "predict", source: "<p style='width: 10px'>", cases: [{ expr: "box('p').width", goal: "10" }] };
+    expect(await exerciseTarget(predict)).toBeNull();
+    expect((await runExercise(predict, ["11"])).picture).toBeNull();
+    expect((await runExercise(predict, ["5 + 5"])).picture).toMatch(PNG);
+  }, 20_000);
+
+  it("only HTML draws", async () => {
+    expect(exerciseView(javascript).pictured).toBe(false);
+    expect(await exerciseTarget(javascript)).toBeNull();
+    expect((await runExercise(javascript, ["map"])).picture).toBeNull();
+  });
+
+  it("renders in standards mode at its own size, with the computed values", async () => {
+    const res = await runSandboxed({
+      lang: "html",
+      source: "<style>p { color: red }</style><p>é</p>",
+      cases: [
+        { expr: "document.compatMode", goal: "'CSS1Compat'" },
+        { expr: "[innerWidth, innerHeight]", goal: "[400, 240]" },
+        { expr: "css('p', 'color')", goal: "'rgb(255, 0, 0)'" },
+        { expr: "document.querySelector('p').textContent", goal: "'é'" },
+        { expr: "{ a: 1 }", goal: "{ a: 1 }" },
+      ],
+    });
+    expect(res.report?.cases.map((c) => c.pass)).toEqual([true, true, true, true, true]);
+  }, 20_000);
+
+  // They copy out of the page as {}, so any two would have been equal.
+  it("refuses to compare what isn't a plain value, and names a selector that finds nothing", async () => {
+    const res = await runSandboxed({
+      lang: "html",
+      source: "<p></p><b></b>",
+      cases: [
+        { expr: "document.querySelector('p')", goal: "document.querySelector('b')" },
+        { expr: "document.querySelector('p').getBoundingClientRect()", goal: "1" },
+        { expr: "box('i')", goal: "1" },
+        { expr: "[document.querySelector('p')]", goal: "[document.querySelector('b')]" },
+        { expr: "[NaN]", goal: "[null]" },
+        { expr: "[1n]", goal: "[1n]" },
+        { expr: "[{ a: [1, 'x', null] }]", goal: "[{ a: [1, 'x', null] }]" },
+      ],
+    });
+    expect(res.report?.cases.map((c) => c.pass)).toEqual([false, false, false, false, false, false, true]);
+    expect(res.report?.cases[0].error).toMatch(/HTMLParagraphElement can't be compared/);
+    expect(res.report?.cases[1].error).toMatch(/DOMRect can't be compared/);
+    expect(res.report?.cases[2].error).toMatch(/nothing matches i/);
+  }, 20_000);
+
+  it("reports a script's error as the run's, and stops an endless one", async () => {
+    const boom = await runSandboxed({ lang: "html", source: "<script>console.log('hi'); nope()</script>", cases: [] });
+    expect(boom.report?.error).toMatch(/nope is not defined/);
+    expect(boom.stdout).toBe("hi\n");
+    const stuck = await runSandboxed({ lang: "html", source: "<script>while (true) {}</script>", cases: [] });
+    expect(stuck.status).toBe("timeout");
+  }, 30_000);
+
+  it("survives a dialog, a detailed picture, a -0 and a thrown string, and caps memory", async () => {
+    const noise = "<svg width='400' height='240'><filter id='n'><feTurbulence baseFrequency='0.9' numOctaves='5'/></filter><rect width='400' height='240' filter='url(#n)'/></svg>";
+    const res = await runSandboxed({
+      lang: "html",
+      source: `<script>alert('hi')</script>${noise}<p style='position: absolute; left: -0.3px'>x</p>`,
+      cases: [
+        { expr: "box('p').x", goal: "0" },
+        { expr: "(() => { throw 'boom' })()", goal: "0" },
+        { expr: "Array.from({ length: 12 }, () => new Uint8Array(256 * 1024 * 1024).fill(1)).length", goal: "12" },
+      ],
+    });
+    expect(res.report?.picture).toMatch(PNG);
+    expect(res.report?.cases[0].pass).toBe(true);
+    expect(res.report?.cases[1].error).toBe("case 2: boom");
+    expect(res.report?.cases[2].error).toMatch(/allocation failed/);
+  }, 20_000);
+
+  it("has no network, and can't read the exercise with its answers", async () => {
+    const res = await runSandboxed({
+      lang: "html",
+      source: "<p></p>",
+      cases: [
+        { expr: "fetch('http://1.1.1.1').then(() => 'reached', () => 'refused')", goal: "'refused'" },
+        { expr: "fetch('file:///exercise/input.json').then(() => 'reached', () => 'refused')", goal: "'refused'" },
+      ],
+    });
+    expect(res.report?.cases.map((c) => c.actual)).toEqual(["'refused'", "'refused'"]);
+  }, 20_000);
+
+  it("checks its own card for real, and refuses one whose blank changes nothing", async () => {
+    const check = await checkExercise(html);
+    expect(check.problems).toEqual([]);
+    expect(check.sides?.front).toContain("// =&gt; 250");
+    const idle = await checkExercise({ ...html, source: html.source.replace("justify-content: space-between", "color: red"), cases: [{ expr: "box('#c').width", goal: "50" }] });
+    expect(idle.problems.join()).toMatch(/every blank empty, so it asks nothing/);
+  }, 30_000);
 });

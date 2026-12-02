@@ -96,10 +96,12 @@ export {
   EXERCISE_KINDS,
   LANGS,
   checkExercise,
+  exerciseTarget,
   exerciseView,
   parseExercise,
   revealExercise,
   runExercise,
+  type ExerciseResult,
   type ExerciseView,
 } from "../core/exercises.js";
 

@@ -31,6 +31,7 @@ import {
   backlogHoldsNewBack,
   backlogNewCap,
   clozeSides,
+  exerciseTarget,
   exerciseView,
   parseExercise,
   revealExercise,
@@ -251,6 +252,10 @@ export function createHandlers(deps: { gradeCall?: GradeCall } = {}): Record<str
 
     // Giving up on a code card: the solution, run, and the rating that writes.
     revealExercise: async (p) => revealExercise(await getCodeCardExercise(str(p, "cardId"))),
+
+    // What the card's solution draws, for a card that draws (`pictured`); null for
+    // any other. Asked on its own, not sent with the card: it takes a browser's start.
+    exerciseTarget: async (p) => ({ picture: await exerciseTarget(await getCodeCardExercise(str(p, "cardId"))) }),
 
     skip: async (p) => ({ skipped: await skipCard(str(p, "sessionId")) }),
 

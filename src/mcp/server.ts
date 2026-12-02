@@ -49,6 +49,7 @@ import {
   parseExercise,
   revealExercise,
   runExercise,
+  type ExerciseResult,
 } from "../sdk/index.js";
 
 /** A code card's exercise (src/core/exercises.ts). */
@@ -61,7 +62,7 @@ const EXERCISE_SCHEMA = z.object({
   lang: z
     .enum(LANGS)
     .describe(
-      "What runs it. ruby, python, javascript: cases are expressions, compared as values. typescript: type-checked with tsc --strict first, then run; a type error stops before any case. postgres: source is SQL that sets up an empty database, each case's expr is one query and its goal the rows, as an array of row arrays ([[1, \"ada\"]]); add ORDER BY when order matters."
+      "What runs it. ruby, python, javascript: cases are expressions, compared as values. typescript: type-checked with tsc --strict first, then run; a type error stops before any case. postgres: source is SQL that sets up an empty database, each case's expr is one query and its goal the rows, as an array of row arrays ([[1, \"ada\"]]); add ORDER BY when order matters. html: source is a page with its CSS in a <style>, rendered 400 by 240 pixels in Chromium; each case is JavaScript in the page, with box(selector) giving {x, y, width, height} in whole pixels and css(selector, property) the computed value."
     ),
   brief: z.string().describe("What to solve, one or two sentences of simple HTML. Must not give the answer away."),
   source: z
@@ -81,6 +82,12 @@ const EXERCISE_SCHEMA = z.object({
 /** Build a standard text result containing JSON-serialized data. */
 function j(data: unknown) {
   return { content: [{ type: "text" as const, text: JSON.stringify(data) }] };
+}
+
+/** A result without its picture: tens of kilobytes of base64 that a chat can't look at. */
+function unpictured(result: ExerciseResult): Omit<ExerciseResult, "picture"> {
+  const { picture: _picture, ...rest } = result;
+  return rest;
 }
 
 /** The MCP server with every tool registered, not yet connected. */
@@ -347,7 +354,10 @@ export function createServer(): McpServer {
         "Dry-run a code card's exercise without saving anything, the same checks create_code_card makes: `ok`, the `problems` that would refuse it (a solution that doesn't pass, a card that passes with its blanks nil, two runs that differ, a badly formed brief), `solution` with what every case really evaluates to and what the code prints, and the `sides` it would be saved with. Use it while drafting, and read the real values rather than trusting a hand-written goal.",
       inputSchema: { exercise: EXERCISE_SCHEMA },
     },
-    async (args) => j(await checkExercise(args.exercise))
+    async (args) => {
+      const check = await checkExercise(args.exercise);
+      return j({ ...check, solution: check.solution && unpictured(check.solution) });
+    }
   );
 
   server.registerTool(
@@ -357,7 +367,7 @@ export function createServer(): McpServer {
         "Check answers to a saved code card by really running them: one answer per blank, or per case on a predict card. Returns `status` (pass, wrong, error, timeout, incomplete, unavailable), each case's value, what was printed, and on a pass `rating` (3, Good) and `explain`. Wrong tries and errors cost nothing and can be repeated. Nothing is written: submit_review does that, with the rating given. A predict card's real values stay hidden until it passes.",
       inputSchema: { cardId: z.string(), answers: z.array(z.string()) },
     },
-    async (args) => j(await runExercise(await getCodeCardExercise(args.cardId), args.answers))
+    async (args) => j(unpictured(await runExercise(await getCodeCardExercise(args.cardId), args.answers)))
   );
 
   server.registerTool(
@@ -367,7 +377,10 @@ export function createServer(): McpServer {
         "Give up on a saved code card: its solution, run, with `explain` and `rating` (1, Again). Nothing is written: submit_review does that. Only once the developer has tried and asks for it.",
       inputSchema: { cardId: z.string() },
     },
-    async (args) => j(await revealExercise(await getCodeCardExercise(args.cardId)))
+    async (args) => {
+      const reveal = await revealExercise(await getCodeCardExercise(args.cardId));
+      return j({ ...reveal, result: unpictured(reveal.result) });
+    }
   );
 
   server.registerTool(

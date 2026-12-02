@@ -10,7 +10,7 @@ What makes it an engine for agents rather than a flashcard app:
   Anki's, so the same deck can be reviewed in Anki.
 - **Code cards** are answered by running them (after Execute Program): a `predict`, `fill` or
   `compose` card holds an exercise that is run in a sandbox (bubblewrap, no network) for Ruby,
-  Python, JavaScript, TypeScript or Postgres (PGlite), and compared by value. `check_code_card`
+  Python, JavaScript, TypeScript, Postgres (PGlite) or HTML and CSS (Chromium), and compared by value. `check_code_card`
   dry-runs a draft; a card whose solution fails is refused at write time.
 - **LLM grading** of typed answers: the Claude API (Haiku) suggests a rating and a one-sentence
   reason against a fixed rubric. It only suggests; the person or agent rates.

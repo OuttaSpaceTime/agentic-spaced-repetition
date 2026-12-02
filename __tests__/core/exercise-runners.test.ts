@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { checkExercise, exerciseSides, exerciseTarget, exerciseView, revealExercise, runExercise, type Exercise } from "../../src/core/exercises.js";
+import { runnerFor } from "../../src/core/exercise-runners.js";
 import { runSandboxed } from "../../src/core/exercise-sandbox.js";
 
 /**
@@ -164,10 +165,70 @@ describe("typescript", () => {
     expect(res.report?.error).toMatch(/case 1: error TS2345/);
   }, 15_000);
 
+  it("reports a syntax error, a message's further lines, and ten errors at most", async () => {
+    const syntax = await runSandboxed({ lang: "typescript", source: "const a = ;", cases: [] });
+    expect(syntax.report?.error).toBe("TypeScript main.ts:1: error TS1109: Expression expected.");
+    const long = await runSandboxed({
+      lang: "typescript",
+      source: "let f: (a: { p: string }) => void = () => {};\nconst g = (a: { p: number }) => {};\nf = g;\n" + "nope;\n".repeat(12),
+      cases: [],
+    });
+    expect(long.report?.error).toMatch(/^TypeScript main\.ts:3: error TS2322: .*\n {2}Types of parameters .*\n {4}Type /);
+    expect(long.report?.error?.match(/error TS/g)).toHaveLength(10);
+  }, 15_000);
+
+  // What only the compiler can turn into JavaScript, and a const enum from the case's own file.
+  it("compiles enums, namespaces and parameter properties", async () => {
+    const res = await runSandboxed({
+      lang: "typescript",
+      source: "enum E { A = 5 }\nconst enum K { B = 3 }\nnamespace N { export const c = 1; }\nclass P { constructor(readonly x: number) {} }",
+      cases: [
+        { expr: "E[5]", goal: "'A'" },
+        { expr: "K.B", goal: "K.B" },
+        { expr: "N.c", goal: "1" },
+        { expr: "{ x: new P(2).x }", goal: "{ x: 2 }" },
+      ],
+    });
+    expect(res.report?.cases.map((c) => c.pass)).toEqual([true, true, true, true]);
+  }, 15_000);
+
+  // The compiler writes "use strict" on every script: the runner takes it off again.
+  it("is strict at run time only where the source says so", async () => {
+    const source = "function kind(this: unknown) { return typeof this; }";
+    const sloppy = await runSandboxed({ lang: "typescript", source, cases: [{ expr: "kind()", goal: "'object'" }] });
+    expect(sloppy.report?.cases[0].pass).toBe(true);
+    const strict = await runSandboxed({ lang: "typescript", source: `"use strict";\n${source}`, cases: [{ expr: "kind()", goal: "'undefined'" }] });
+    expect(strict.report?.cases[0].pass).toBe(true);
+  }, 15_000);
+
+  it("says so when the compiler can't run, not a type error", async () => {
+    const runner = runnerFor("typescript");
+    const { harness } = runner;
+    try {
+      runner.harness = harness.replace("/lib/tsc", "/lib/nothing");
+      const res = await runSandboxed({ lang: "typescript", source: "", cases: [] });
+      expect(res.report?.error).toMatch(/^could not type-check: .*ENOENT/);
+    } finally {
+      runner.harness = harness;
+    }
+  }, 15_000);
+
   it("checks its own card for real", async () => {
     const check = await checkExercise(typescript);
     expect(check.problems).toEqual([]);
   }, 15_000);
+
+  it("does not pass a wrong answer when the sandbox has no room to compile it", async () => {
+    const cases = Array.from({ length: 1000 }, (_, i) => ({ expr: `f(${i})`, goal: `${i + 5000}` }));
+    const res = await runSandboxed({ lang: "typescript", source: "const f = (x: number) => x;", cases });
+    expect(res.report?.cases.some((c) => c.pass)).toBe(false);
+    expect(res.report?.error).toMatch(/could not type-check/);
+  }, 15_000);
+
+  it("lets no reference reach the other compilation's files", async () => {
+    const res = await runSandboxed({ lang: "typescript", source: "/// <reference path='ts/2.ts' />\nconst a = 1;", cases: [{ expr: "a", goal: "1" }] });
+    expect(res.report).toMatchObject({ error: null, cases: [{ pass: true }] });
+  });
 });
 
 describe("postgres", () => {

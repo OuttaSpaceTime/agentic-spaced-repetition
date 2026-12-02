@@ -95,7 +95,7 @@ function once<T>(make: () => Promise<T>): () => Promise<T> {
 
 /**
  * The Node that runs this server. Not looked up: it is the one already running,
- * and it types and runs TypeScript and SQL's WASM Postgres as well as JavaScript.
+ * and it runs TypeScript and SQL's WASM Postgres as well as JavaScript.
  */
 const locateNode = once(() => {
   const given = process.env.FLASHCARD_NODE;
@@ -107,6 +107,19 @@ function packageDir(name: string): string {
   const entry = createRequire(import.meta.url).resolve(name);
   const marker = `node_modules/${name}`;
   return entry.slice(0, entry.indexOf(marker) + marker.length);
+}
+
+/**
+ * Where TypeScript 7's native compiler is, or "" when npm installed none. Its
+ * platform package, not `typescript` itself under an alias: that one brings a second
+ * `tsc`, which an `npm install` links over the 5.9 that eslint and the build need.
+ */
+function nativeTypescriptDir(): string {
+  try {
+    return dirname(createRequire(import.meta.url).resolve(`@typescript/typescript-${process.platform}-${process.arch}/package.json`));
+  } catch {
+    return "";
+  }
 }
 
 // ---- Ruby ---------------------------------------------------------------------------
@@ -311,37 +324,53 @@ run((code, wrap) => (wrap ? "(" + code + "\n)" : code), input, null).then((r) =>
 `;
 
 /**
- * Type-checked first, as `tsc --strict` would: a card about what the compiler
- * rejects is the reason to use TypeScript. The source and every case's
- * expression are one file, so a case sees the source's types. Then each snippet is
- * transpiled and run as JavaScript. The files go in /tmp, which is the one place
- * the sandbox lets a run write; lib comes from the package, mounted read-only.
- * Only \`console\` is declared: there is no @types/node in here, nor the DOM.
+ * Type-checked first, with `tsc --strict`: a card about what the compiler rejects is
+ * the reason to use TypeScript. The source and every case's expression are one file,
+ * so a case sees the source's types. Each snippet is also a file of its own, compiled
+ * to JavaScript without a check, and that is what runs. The two compilations go side
+ * by side, before any case. The compiler is TypeScript 7's native one, a process
+ * rather than a library: loading the JavaScript one and its lib took 0.4 s of every
+ * run. The files go in /tmp, which is the one place the sandbox lets a run write; lib
+ * is beside the binary, mounted read-only. Only `console` is declared: there is no
+ * @types/node in here, nor the DOM.
  */
-const TYPESCRIPT_HARNESS = (tsPath: string): string => String.raw`
+const TYPESCRIPT_HARNESS = (tscPath: string): string => String.raw`
 ${JS_CORE}
-const ts = require(${JSON.stringify(tsPath)});
+const { execFile } = require("node:child_process");
 const input = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
 process.argv.length = 2;
 
-function typeErrors() {
+// What it printed. Errors in the code and a crash of its own both exit with 2, so a
+// compiler that failed is known by its stderr, otherwise empty, or by naming no error.
+// GOMAXPROCS: a thread per core, twice, could pass the sandbox's limit on processes.
+// noResolve: a reference or import could reach the other compilation's files, half written.
+function tsc(args) {
+  const all = ["--target", "es2023", "--noResolve", ...args];
+  return new Promise((resolve, reject) => {
+    execFile(${JSON.stringify(tscPath)}, all, { cwd: "/tmp", env: { GOMAXPROCS: "4" }, maxBuffer: Infinity }, (e, stdout, stderr) => {
+      if (stderr !== "" || (e && (e.signal || stdout === ""))) reject(new Error(stderr.split("\n")[0] || e.message));
+      else resolve(stdout);
+    });
+  });
+}
+
+async function typeErrors() {
   const caseLines = input.cases.map((c) => "void (" + c.expr + "\n);");
   const text = input.source + "\n" + caseLines.join("\n") + "\n";
   fs.writeFileSync("/tmp/main.ts", text);
   fs.writeFileSync("/tmp/env.d.ts", "declare const console: { log(...a: unknown[]): void; error(...a: unknown[]): void; warn(...a: unknown[]): void };\n");
-  const options = {
-    strict: true, noEmit: true, skipLibCheck: true, types: [],
-    target: ts.ScriptTarget.ES2023, lib: ["lib.es2023.d.ts"], moduleDetection: ts.ModuleDetectionKind.Force,
-  };
-  const program = ts.createProgram(["/tmp/env.d.ts", "/tmp/main.ts"], options);
-  const file = program.getSourceFile("/tmp/main.ts");
-  let found = program.getSyntacticDiagnostics(file);
-  if (found.length === 0) found = ts.getPreEmitDiagnostics(program, file);
-  if (found.length === 0) return null;
+  const printed = await tsc(["--strict", "--noEmit", "--skipLibCheck", "--lib", "es2023", "--module", "es2015", "--moduleDetection", "force", "env.d.ts", "main.ts"]);
+  if (printed === "") return null;
+  // One error each, the lines of a longer message with it. One without a place is the
+  // code's too when it is about types (TS2318, for a "using" that this lib has no type
+  // for) and stands at line 1; any other is the compiler's own, its options or its files.
+  const errors = printed.trimEnd().split(/\n(?=(?:\S+\(\d+,\d+\): )?error TS\d+: )/);
+  const own = errors.find((d) => /^error TS(?!2)/.test(d));
+  if (own) throw new Error(own);
+  const found = errors.map((d) => d.match(/^(?:main\.ts\((\d+),\d+\): )?(error [^]*)$/));
   const sourceLines = input.source.split("\n").length;
   return found.slice(0, 10).map((d) => {
-    const at = d.file ? d.file.getLineAndCharacterOfPosition(d.start) : { line: 0 };
-    const line = at.line + 1;
+    const line = Number(d[1] ?? 1);
     // Past the source are the cases: line sourceLines + 1 is the first one.
     let place = "main.ts:" + line;
     if (line > sourceLines) {
@@ -349,21 +378,36 @@ function typeErrors() {
       for (const c of input.cases) { upTo += c.expr.split("\n").length + 1; n++; if (line <= upTo) break; }
       place = "case " + n;
     }
-    return "TypeScript " + place + ": error TS" + d.code + ": " + ts.flattenDiagnosticMessageText(d.messageText, "\n");
+    return "TypeScript " + place + ": " + d[2];
   }).join("\n");
 }
 
-// A snippet is TypeScript: its types come off, nothing else changes.
-function prepare(code, wrap) {
-  const js = ts.transpileModule(wrap ? "(" + code + "\n)" : code, {
-    compilerOptions: { target: ts.ScriptTarget.ES2023, module: ts.ModuleKind.None },
-  }).outputText;
-  return js;
+const snippet = (code, wrap) => (wrap ? "(" + code + "\n)" : code);
+
+// Every snippet's JavaScript, by its TypeScript: its types come off, nothing else
+// changes. Each is compiled on its own (isolatedModules). Its errors are the check's to
+// say, but a /tmp too full for a file leaves it empty, and an empty case is undefined.
+async function compiled() {
+  const codes = input.cases.flatMap((c) => [c.expr, c.goal]);
+  const texts = [...new Set([input.source, ...codes.flatMap((code) => [snippet(code, true), code])])];
+  fs.mkdirSync("/tmp/ts");
+  texts.forEach((text, i) => fs.writeFileSync("/tmp/ts/" + i + ".ts", text));
+  const printed = await tsc(["--noCheck", "--noLib", "--isolatedModules", "--module", "commonjs", "--outDir", "js", ...texts.map((_, i) => "ts/" + i + ".ts")]);
+  const unwritten = printed.match(/^error TS5033: .*/m);
+  if (unwritten) throw new Error(unwritten[0]);
+  return new Map(texts.map((text, i) => {
+    const js = fs.readFileSync("/tmp/js/" + i + ".js", "utf8");
+    // TypeScript 7 makes every script strict and can't be told not to; one that says so itself stays.
+    return [text, /^\s*(["'])use strict\1/.test(text) ? js : js.replace(/^"use strict";\n/, "")];
+  }));
 }
 
-let early = null;
-try { early = typeErrors(); } catch (e) { early = "could not type-check: " + describe(e); }
-run(prepare, input, early).then((r) => { report(r); process.exit(0); });
+Promise.all([typeErrors(), compiled()])
+  .then(
+    ([early, js]) => run((code, wrap) => js.get(snippet(code, wrap)), input, early),
+    (e) => ({ error: "could not type-check: " + describe(e), cases: [] }),
+  )
+  .then((r) => { report(r); process.exit(0); });
 `;
 
 // ---- Postgres -----------------------------------------------------------------------
@@ -600,7 +644,7 @@ main().then(
 
 // ---- the table ---------------------------------------------------------------------------
 
-/** Node ends up with room for TypeScript's compiler and the WASM, and no more. */
+/** Node ends up with room for the WASM, and no more. */
 const NODE_ARGS = ["--no-warnings", "--max-old-space-size=1024"];
 
 /**
@@ -691,15 +735,15 @@ function makeRunner(lang: Lang): Runner {
         nothing: "null",
       };
     case "typescript": {
-      const dir = packageDir("typescript");
+      const dir = nativeTypescriptDir();
       return {
         file: "harness.cjs",
-        harness: TYPESCRIPT_HARNESS(join(dir, "lib", "typescript.js")),
-        locate: locateNode,
-        missing: "no node found",
+        harness: TYPESCRIPT_HARNESS(join(dir, "lib", "tsc")),
+        locate: dir === "" ? () => Promise.resolve(null) : locateNode,
+        missing: "no TypeScript 7 compiler or no node found: run npm install",
         binds: (bin) => [...prefixBinds(bin), "--ro-bind", dir, dir],
         args: [...NODE_ARGS, "/exercise/harness.cjs", "/exercise/input.json"],
-        // The compiler starts and checks before the first case: a second or two.
+        // The check comes before the first case, and an involved type can take it seconds.
         timeoutMs: 10_000,
         comment: "//",
         nothing: "null",

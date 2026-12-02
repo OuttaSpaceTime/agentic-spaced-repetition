@@ -23,10 +23,10 @@ import { runnerFor, type Lang, type Limits, type Runner } from "./exercise-runne
  * run's verdict comes back on a pipe of its own (fd 3), so nothing the code
  * prints can be mistaken for it, nor the other way round.
  *
- * One process per run, about 60 ms for Ruby, Python and JavaScript: fast enough
- * to run at every pause in the typing, and cheap enough not to keep an
- * interpreter around that one run could leave in a bad state. TypeScript (the
- * compiler's start), Postgres (WASM) and HTML (Chromium) take about half a second. What differs per
+ * One process per run, about 60 ms for Ruby, Python, JavaScript and TypeScript: fast
+ * enough to run at every pause in the typing, and cheap enough not to keep an
+ * interpreter around that one run could leave in a bad state. Postgres (WASM) and
+ * HTML (Chromium) take about half a second. What differs per
  * language is in exercise-runners.ts.
  */
 

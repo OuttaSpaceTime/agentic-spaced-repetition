@@ -320,7 +320,7 @@ const targets = new Map<string, string>();
 /**
  * What a card's solution draws, to answer towards: its goal, as the cases' goals
  * are, and in plain sight like them. Null for a prediction, whose picture is its
- * answer, and for a language that draws nothing. A run that failed isn't kept.
+ * answer, and for a language that draws nothing. A run that drew nothing isn't kept.
  */
 export async function exerciseTarget(ex: Exercise): Promise<string | null> {
   if (ex.kind === "predict" || ex.lang !== "html") return null;

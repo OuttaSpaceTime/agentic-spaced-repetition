@@ -503,7 +503,7 @@ function send(method, params = {}) {
 
 // The message without its stack; a thrown string has no description.
 const thrown = ({ exception, text }) =>
-  exception?.description?.split("\n    at ")[0] ?? (exception?.value !== undefined ? String(exception.value) : text);
+  exception?.description?.split("\n    at ")[0] ?? (exception?.value !== undefined ? String(exception.value) || text : text);
 
 // Runs in the page, on an object about to be copied out of it.
 const plainOrThrow = ${JSON.stringify(`function () {

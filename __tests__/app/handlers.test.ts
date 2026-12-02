@@ -260,7 +260,7 @@ describe("app handlers", () => {
     await review(a.id, 1, 95_000);
     await review(b.id, 1, 90_000);
     await review(a.id, 1, 85_000);
-    const open = await db.studySession.create({ data: { startTime: at(60_000), cardsReviewed: 2, accuracy: 0.5 } });
+    const open = await db.studySession.create({ data: { startTime: at(60_000), cardsReviewed: 2, newCards: 1, accuracy: 0.5 } });
     await review(c.id, 1, 50_000);
     await review(a.id, 3, 40_000);
     await db.studySession.create({ data: { startTime: at(10_000), cardsReviewed: 0 } });
@@ -271,6 +271,7 @@ describe("app handlers", () => {
     expect(out.map((s) => s.id)).toEqual([open.id, old.id]);
     expect(out[0].lapses.map((l) => l.cardId)).toEqual([c.id]);
     expect(out[0].noted).toEqual([c.id]);
+    expect((out as unknown as { newCards: number }[]).map((s) => s.newCards)).toEqual([1, 0]);
     expect(out[1].lapses.map((l) => l.cardId)).toEqual([a.id, b.id]);
     expect(out[1].lapses[0].front).toBe("Question 1");
     expect(out[1].noted).toEqual([b.id]);

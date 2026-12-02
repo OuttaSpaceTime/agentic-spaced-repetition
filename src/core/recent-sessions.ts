@@ -21,6 +21,8 @@ export interface SessionFlaws {
   startTime: string;
   endTime: string | null;
   cardsReviewed: number;
+  /** Cards first seen in the session (New before their review), the session's own count: undo takes one back. */
+  newCards: number;
   accuracy: number;
   /** Each lapsed card once, in the order it first lapsed. Cards since deleted are gone with their reviews. */
   lapses: { cardId: string; front: string }[];
@@ -67,6 +69,7 @@ export async function recentSessions(limit = 5): Promise<SessionFlaws[]> {
       startTime: s.startTime.toISOString(),
       endTime: s.endTime?.toISOString() ?? null,
       cardsReviewed: s.cardsReviewed,
+      newCards: s.newCards,
       accuracy: s.accuracy,
       lapses: lapsed,
       noted: notes.filter((n) => inside(n.createdAt)).map((n) => n.cardId),

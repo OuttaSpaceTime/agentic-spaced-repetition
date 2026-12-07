@@ -10,7 +10,7 @@ import {
 } from "./scheduler.js";
 import { dueReviewWhere, MIN_NEW_PER_SESSION, NEW_CARD_WHERE } from "./pressure.js";
 import { newBorrowedToday, planAhead, type AheadPlan } from "./study-ahead.js";
-import { isRestDay } from "./rest-days.js";
+import { isRestDay, type DailyLimits } from "./rest-days.js";
 import { MS_PER_DAY, startOfLocalDay } from "./days.js";
 import type { MasterConfig, SessionQueueItem, SessionAdjustment } from "./types.js";
 import { Rating, State, type Grade, type Steps } from "ts-fsrs";
@@ -179,6 +179,11 @@ async function readConfig(): Promise<Config> {
   return saved ?? db.config.upsert({ where: { id: "default" }, create: { id: "default" }, update: {} });
 }
 
+/** Anki's daily limits, as Config mirrors them. */
+function dailyLimits(saved: Pick<Config, "newPerDay" | "reviewsPerDay" | "newCardsIgnoreReviewLimit">): DailyLimits {
+  return { newPerDay: saved.newPerDay, reviewsPerDay: saved.reviewsPerDay, newCardsIgnoreReviewLimit: saved.newCardsIgnoreReviewLimit };
+}
+
 /**
  * Cards studied since local midnight, as Anki's limits count them: each card
  * once, new if today holds its first review ever, a review otherwise.
@@ -218,7 +223,7 @@ export interface StartSessionResult {
  */
 export async function currentAheadPlan(now: Date = new Date(), maxNew?: number): Promise<AheadPlan | null> {
   const saved = await readConfig();
-  const ahead = await planAhead({ params: schedulerParams(saved), newPerDay: saved.newPerDay, newToday: (await studiedToday(now)).newCards, maxNew }, now);
+  const ahead = await planAhead({ params: schedulerParams(saved), limits: dailyLimits(saved), newToday: (await studiedToday(now)).newCards, maxNew }, now);
   return ahead?.plan ?? null;
 }
 
@@ -336,7 +341,7 @@ export async function startSession(
 
 async function startAheadSession(maxNew: number | undefined, now: Date): Promise<StartSessionResult> {
   const saved = await readConfig();
-  const ahead = await planAhead({ params: schedulerParams(saved), newPerDay: saved.newPerDay, newToday: (await studiedToday(now)).newCards, maxNew }, now);
+  const ahead = await planAhead({ params: schedulerParams(saved), limits: dailyLimits(saved), newToday: (await studiedToday(now)).newCards, maxNew }, now);
   if (ahead == null) throw new Error("Studying ahead is for rest days: Easy Days at Minimum in the Anki deck options");
   // A share's new cards are its borrowings: a deleted one may be replaced, no more.
   const state: SessionState = { queue: ahead.queue, pointer: 0, reviewed: 0, goodCount: 0, dropped: 0, newRoom: 0 };

@@ -3,7 +3,7 @@ import { getDb } from "../db/client.js";
 import { getRetrievability, toSchedulableCard, type SchedulerParams } from "./scheduler.js";
 import { NEW_CARD_WHERE } from "./pressure.js";
 import { localDay, startOfLocalDay, weekdayLabel } from "./days.js";
-import { aheadShare, borrowedToday, isRestDay, restRunBefore, restRunToday, weekAhead } from "./rest-days.js";
+import { aheadShare, borrowedToday, type DailyLimits, isRestDay, restRunBefore, restRunToday, weekAhead } from "./rest-days.js";
 import type { SessionQueueItem } from "./types.js";
 
 /**
@@ -46,7 +46,8 @@ export interface AheadPlan {
 
 export interface AheadSettings {
   params: SchedulerParams;
-  newPerDay: number;
+  /** Anki's daily limits: the share is a study day's worth of them (rest-days.ts, `aheadShare`). */
+  limits: DailyLimits;
   /** New cards studied today, as the daily limits count them (first review today). */
   newToday: number;
   /** A cap on the share's new cards: 0 while the review backlog holds them back (the app's rule). */
@@ -109,7 +110,8 @@ export async function planAhead(
   settings: AheadSettings,
   now: Date,
 ): Promise<{ plan: AheadPlan; queue: SessionQueueItem[] } | null> {
-  const { params, newPerDay, newToday } = settings;
+  const { params, limits, newToday } = settings;
+  const { newPerDay } = limits;
   if (!isRestDay(params.easyDays, now)) return null;
   const week = weekAhead(params.easyDays, now);
   // Every day a rest day (a slip in the deck options): no week to be ahead of.
@@ -136,9 +138,9 @@ export async function planAhead(
   // new due is inside the week: counted twice, the day's share would grow as it is studied,
   // and one rated Again, back due tomorrow, would be picked again.
   const notStudiedToday = reviewCards.filter((card) => card.lastReview == null || card.lastReview < midnight);
-  const share = aheadShare({ reviewsAhead: notStudiedToday.length, newAhead, reviewsToday, newToday });
-  // The daily new limit holds on a rest day too, and the backlog's verdict.
-  const newCards = Math.min(share.newCards, Math.max(0, newPerDay - newToday), settings.maxNew ?? Infinity);
+  const share = aheadShare({ reviewsAhead: notStudiedToday.length, newAhead, reviewsToday, newToday, limits });
+  // The share holds the daily limits; the backlog's verdict caps its new cards too.
+  const newCards = Math.min(share.newCards, settings.maxNew ?? Infinity);
 
   const picked = notStudiedToday
     .map((card) => ({ card, retrievability: getRetrievability(toSchedulableCard(card), now, params) }))

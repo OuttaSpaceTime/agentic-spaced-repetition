@@ -1111,7 +1111,8 @@ describe("rest days", () => {
 
   beforeEach(async () => {
     deckId = (await createDeck("TestDeck")).id;
-    const data = { easyDays: "[1,1,1,1,1,0,0]", newPerDay: 5, reviewsPerDay: 200 };
+    // 5 a day: the share is a study day's worth, the daily review limit.
+    const data = { easyDays: "[1,1,1,1,1,0,0]", newPerDay: 5, reviewsPerDay: 5 };
     await getDb().config.upsert({ where: { id: "default" }, create: { id: "default", ...data }, update: data });
   });
   afterEach(async () => {
@@ -1133,10 +1134,10 @@ describe("rest days", () => {
     return { overdue, mondays };
   }
 
-  it("a rest day's share takes a seventh of the week in its mix, lowest retrievability first", async () => {
+  it("a rest day's share takes a study day's worth of the week in its mix, lowest retrievability first", async () => {
     const { overdue } = await week();
     const [step] = await seedCards(1, { state: State.Learning, due: daysFrom(saturday, 0) });
-    // 28 reviews and 5 new: 5 cards, 1 of them new; the learning step comes on top.
+    // 28 reviews and 5 new, 5 a day: 5 cards, 1 of them new; the learning step comes on top.
     const plan = await currentAheadPlan(saturday);
     expect(plan).toMatchObject({ learning: 1, reviews: 4, dueNow: 2, newCards: 1, newPerDay: 5, nextDayNew: 4 });
     expect(plan?.days[0]).toEqual({ day: "2026-11-23", label: "Mo", due: 26, after: 24 });

@@ -57,7 +57,15 @@ const fakeGrade: GradeCall = async (body, signal) => {
     type: "message",
     role: "assistant",
     model: "claude-haiku-5-5",
-    content: [{ type: "text", text: JSON.stringify({ rating: 3, reason: "Correct." }) }],
+    // A code card's hint asks for its own shape (exercise-hints.ts).
+    content: [{
+      type: "text",
+      text: JSON.stringify(
+        (body.messages[0].content as string).includes("<developer_answers>")
+          ? { hint: "Look at what the multiplier must be." }
+          : { rating: 3, reason: "Correct." }
+      ),
+    }],
     stop_reason: "end_turn",
   } as Anthropic.Messages.Message;
 };
@@ -579,6 +587,38 @@ describe("code cards", () => {
     const first = await stuck;
     expect(first.status).toBe("timeout");
     expect(first.durationMs).toBeLessThan(2000);
+  });
+
+  it("a pass after a hint rates Hard", async () => {
+    const cardId = await codeCard();
+    const res = (await call("runExercise", { cardId, answers: ["2"], hinted: true })) as { status: string; rating: number };
+    expect(res.status).toBe("pass");
+    expect(res.rating).toBe(2);
+  });
+
+  it("hintExercise runs the answers as they stand and sends them, with the solution and the hints before", async () => {
+    const cardId = await codeCard();
+    sent.length = 0;
+    const res = (await call("hintExercise", { cardId, answers: ["3"], previous: ["It is about the multiplier."] })) as { hint: string };
+    expect(res.hint).toBe("Look at what the multiplier must be.");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain("n * {{c1::2}}");
+    expect(sent[0]).toContain("blank 1: 3");
+    expect(sent[0]).toContain("status: wrong");
+    expect(sent[0]).toContain("double(2) gave 6, needs 4");
+    expect(sent[0]).toContain("1. It is about the multiplier.");
+  });
+
+  it("the next card ends a hint still on its way", async () => {
+    const cardId = await codeCard();
+    const session = (await call("startSession")) as { sessionId: string };
+    await call("nextCard", { sessionId: session.sessionId });
+    const before = aborted;
+    const slow = call("hintExercise", { cardId, answers: ["slowly"] });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await call("nextCard", { sessionId: session.sessionId });
+    await expect(slow).rejects.toThrow(/hint cancelled/);
+    expect(aborted).toBe(before + 1);
   });
 
   it("revealExercise gives the solution and rates Again", async () => {

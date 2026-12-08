@@ -108,7 +108,8 @@ request: `{"id", "method", "params"}` in, `{"id", "result"}` or `{"id", "error":
 Requests run concurrently, so match replies by `id`. Datetimes are ISO-8601 UTC strings. Methods:
 
 - Study loop (Omvida): `startSession`, `nextCard`, `grade`, `review`, `undoReview`, `skip`,
-  `endSession`, `resolveLeech`, `runExercise`, `revealExercise`
+  `endSession`, `resolveLeech`, `runExercise {cardId, answers, hinted?}`, `hintExercise {cardId, answers, previous?}`,
+  `revealExercise`
 - Deck: `cards`, `searchCards`, `deleteCard`, `recentlyStudied`, `notes`, `setNote`, `sessions`,
   `overview`, `stamp` (change tokens `{stamp, reviews, notes}` that move when any process edits a card, reviews one or writes a note)
 - Plain data for other programs: `cardRecords {ids?, inheritedFrom?, includeSuspended?}`,

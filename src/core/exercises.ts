@@ -24,8 +24,11 @@ export { LANGS, type Lang } from "./exercise-runners.js";
  * the developer got there, not how many tries it took. So a pass is Good and
  * only giving up is Again (PASS_RATING, GIVE_UP_RATING). Execute Program
  * dropped its penalty for wrong tries in 2020, because a typo marked as
- * forgetting was what its users minded most. These two numbers are the whole of
- * the rule: nothing here grades by attempts, and no Claude call is made.
+ * forgetting was what its users minded most. A pass after a hint is Hard
+ * (HINTED_PASS_RATING): the developer chose that on 2026-12-07, since needing
+ * help is partial recall, Anki's meaning of Hard, where a wrong try is not.
+ * These three numbers are the whole of the rule: nothing here grades by
+ * attempts, and no Claude call is made (a hint's is exercise-hints.ts's).
  *
  * `front` and `back` are written from the exercise, so everything that reads a
  * card (search, duplicates, Anki, the app's tiles) works on it unchanged, and
@@ -37,8 +40,9 @@ export { LANGS, type Lang } from "./exercise-runners.js";
 export const EXERCISE_KINDS = ["predict", "fill", "compose"] as const;
 export type ExerciseKind = (typeof EXERCISE_KINDS)[number];
 
-/** The review a pass and a give-up each write (see above). */
+/** The review a pass, a pass after a hint and a give-up each write (see above). */
 export const PASS_RATING = 3;
+export const HINTED_PASS_RATING = 2;
 export const GIVE_UP_RATING = 1;
 
 export interface ExerciseCase {
@@ -295,8 +299,17 @@ const emptyResult = (status: ExerciseStatus): ExerciseResult => ({
   picture: null,
 });
 
-/** One try at a card. Refuses nothing: a wrong answer is an answer. `signal` stops a run nobody waits for. */
-export async function runExercise(ex: Exercise, answers: string[], signal?: AbortSignal): Promise<ExerciseResult> {
+/**
+ * One try at a card. Refuses nothing: a wrong answer is an answer. `signal` stops
+ * a run nobody waits for; `hinted` says a hint was shown on this card, which makes
+ * a pass Hard. The caller says so, as it holds the try: the server keeps no state
+ * per card between calls.
+ */
+export async function runExercise(
+  ex: Exercise,
+  answers: string[],
+  { signal, hinted = false }: { signal?: AbortSignal; hinted?: boolean } = {}
+): Promise<ExerciseResult> {
   const view = exerciseView(ex);
   const given = Array.from({ length: view.answers }, (_, i) => answers[i] ?? "");
   if (given.some((a) => a.trim() === "")) return emptyResult("incomplete");
@@ -304,7 +317,9 @@ export async function runExercise(ex: Exercise, answers: string[], signal?: Abor
     ex.kind === "predict"
       ? hideUnlessPassed(await runCases(ex.lang, ex.source, ex.cases.map((c, i) => ({ expr: c.expr, goal: given[i] })), signal))
       : await runCases(ex.lang, filled(ex.source, given), ex.cases, signal);
-  return result.status === "pass" ? { ...result, explain: ex.explain } : result;
+  return result.status === "pass"
+    ? { ...result, explain: ex.explain, rating: hinted ? HINTED_PASS_RATING : PASS_RATING }
+    : result;
 }
 
 /** The solution, run, for a card given up on. */

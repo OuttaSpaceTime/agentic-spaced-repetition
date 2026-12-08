@@ -36,6 +36,7 @@ import {
   parseExercise,
   revealExercise,
   runExercise,
+  hintExercise,
   cardRecords,
   reviewRecords,
   tombstoneIds,
@@ -67,9 +68,10 @@ import {
  *   they send the card. /study has no keys to label.
  * - `grade` suggests a rating from the Claude API (core/grading.ts), and the
  *   session ends its requests: `nextCard` and `endSession` abort the last
- *   card's grade. So a card rated without waiting for Claude leaves no grade
- *   running, and the app has no lifecycle of its own to keep. /study grades
- *   in the chat instead.
+ *   card's grade, and a code card's hint (`hintExercise`) still on its way.
+ *   So a card rated without waiting for Claude leaves no call running, and
+ *   the app has no lifecycle of its own to keep. /study grades in the chat
+ *   instead.
  * - App-only reads with no MCP tool: `overview`, `cards` (the whole deck),
  *   `stamp` (change tokens to poll), `notes`/`setNote`, `sessions`,
  *   `recentlyStudied`.
@@ -164,6 +166,13 @@ export type Handler = (params: Record<string, unknown>) => Promise<unknown>;
 export function createHandlers(deps: { gradeCall?: GradeCall } = {}): Record<string, Handler> {
   const grader = new Grader(deps.gradeCall);
   let latestRun: AbortController | null = null;
+  // At most one hint on its way, as one grade: a newer one, the next card or the
+  // session's end makes it moot, and a hint bills.
+  let latestHint: AbortController | null = null;
+  const endHint = (): void => {
+    latestHint?.abort();
+    latestHint = null;
+  };
   return {
     overview: async (p) => getOverview({ pendingLimit: optNum(p, "pendingLimit") }),
 
@@ -193,6 +202,7 @@ export function createHandlers(deps: { gradeCall?: GradeCall } = {}): Record<str
     nextCard: async (p) => {
       const sessionId = str(p, "sessionId");
       grader.endGrade();
+      endHint();
       const [next, names] = await Promise.all([getNextCardOrBlock(sessionId), deckNames()]);
       if (next == null) return { done: true };
       if ("blocked" in next) {
@@ -237,17 +247,37 @@ export function createHandlers(deps: { gradeCall?: GradeCall } = {}): Record<str
     // then serves its card again. Redo is `review` with the same rating.
     undoReview: async (p) => undoLastReview(str(p, "sessionId")),
 
-    // A code card's try: its result, and on a pass the rating to write. The app
-    // shows the verdict and runs this on every pause in the typing as well, so a
-    // newer run stops the last one: an endless loop being typed would otherwise
-    // keep a spinning process per pause, each until the timeout. The app sends a
-    // run only after dropping interest in the one before.
+    // A code card's try: its result, and on a pass the rating to write, Hard
+    // with `hinted` (a hint was shown on the card). A newer run stops the last
+    // one: an endless loop checked twice would otherwise keep a spinning process
+    // per check, each until the timeout. The app sends a run only after dropping
+    // interest in the one before.
     runExercise: async (p) => {
       latestRun?.abort();
       const run = new AbortController();
       latestRun = run;
       const answers = Array.isArray(p.answers) ? p.answers.map(String) : [];
-      return runExercise(await getCodeCardExercise(str(p, "cardId")), answers, run.signal);
+      return runExercise(await getCodeCardExercise(str(p, "cardId")), answers, {
+        signal: run.signal,
+        hinted: optBool(p, "hinted") ?? false,
+      });
+    },
+
+    // A hint on a code card (core/exercise-hints.ts): the answers as they stand,
+    // run here rather than taken from the app, so the hint speaks to the code
+    // itself, and `previous`, the hints already shown, so it goes a step further.
+    hintExercise: async (p) => {
+      endHint();
+      const claim = new AbortController();
+      latestHint = claim;
+      try {
+        const exercise = await getCodeCardExercise(str(p, "cardId"));
+        const answers = Array.isArray(p.answers) ? p.answers.map(String) : [];
+        const result = await runExercise(exercise, answers, { signal: claim.signal });
+        return await hintExercise({ exercise, answers, result, previous: optStrings(p, "previous") ?? [] }, claim.signal, deps.gradeCall);
+      } finally {
+        if (latestHint === claim) latestHint = null;
+      }
     },
 
     // Giving up on a code card: the solution, run, and the rating that writes.
@@ -261,6 +291,7 @@ export function createHandlers(deps: { gradeCall?: GradeCall } = {}): Record<str
 
     endSession: async (p) => {
       grader.endGrade();
+      endHint();
       return endSession(str(p, "sessionId"));
     },
 

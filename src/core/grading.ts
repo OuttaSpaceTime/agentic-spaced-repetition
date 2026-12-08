@@ -52,8 +52,8 @@ import { isGrade } from "./scheduler.js";
  * not sway the rating.
  */
 
-const GRADE_MODEL = "claude-haiku-5-5";
-const FALLBACK_MODEL = "claude-sonnet-5-5";
+export const GRADE_MODEL = "claude-haiku-5-5";
+export const FALLBACK_MODEL = "claude-sonnet-5-5";
 // One attempt's deadline, and one retry (on a 429, a 5xx or a dropped
 // connection): a grade gives up within a minute, under the app's request
 // timeout (Omvida's Config.requestTimeout).
@@ -182,24 +182,27 @@ let client: Anthropic | null = null;
  */
 export const callApi: GradeCall = async (body, signal) => {
   if ((process.env.ANTHROPIC_API_KEY ?? "") === "") {
-    throw new Error("no API key: the deck server needs ANTHROPIC_API_KEY to grade");
+    throw new Error("no API key: the deck server needs ANTHROPIC_API_KEY to grade or hint");
   }
   client ??= new Anthropic({ timeout: GRADE_TIMEOUT_MS, maxRetries: GRADE_RETRIES });
   return client.messages.create(body, { signal });
 };
 
-/** One line for the app's verdict, from what the call threw. */
-function describeError(err: unknown): string {
+/**
+ * One line for the app, from what the call threw. `who` names the caller in it:
+ * the grader, or a code card's hint (exercise-hints.ts), which makes the same call.
+ */
+export function describeApiError(err: unknown, who = "grader"): string {
   if (err instanceof Anthropic.APIConnectionTimeoutError) {
-    return `grader timed out after ${Math.round(GRADE_TIMEOUT_MS / 1000)}s`;
+    return `${who} timed out after ${Math.round(GRADE_TIMEOUT_MS / 1000)}s`;
   }
-  if (err instanceof Anthropic.APIConnectionError) return "grader could not reach the Claude API";
-  if (err instanceof Anthropic.AuthenticationError) return "grader's API key was refused";
-  if (err instanceof Anthropic.RateLimitError) return "grader is rate limited: try again in a moment";
+  if (err instanceof Anthropic.APIConnectionError) return `${who} could not reach the Claude API`;
+  if (err instanceof Anthropic.AuthenticationError) return `${who}'s API key was refused`;
+  if (err instanceof Anthropic.RateLimitError) return `${who} is rate limited: try again in a moment`;
   if (err instanceof Anthropic.APIError) {
     const body = err.error as { error?: { message?: unknown } } | undefined;
     const message = typeof body?.error?.message === "string" ? body.error.message : err.message;
-    return `grader failed (${String(err.status)}): ${message}`;
+    return `${who} failed (${String(err.status)}): ${message}`;
   }
   return err instanceof Error ? err.message : String(err);
 }
@@ -236,7 +239,7 @@ export class Grader {
         if (msg.stop_reason === "refusal") msg = await this.call(gradeRequest(input, FALLBACK_MODEL), claim.signal);
       } catch (err) {
         if (aborted() || err instanceof Anthropic.APIUserAbortError) throw new Error("grade cancelled");
-        throw new Error(describeError(err));
+        throw new Error(describeApiError(err));
       }
       return parseGradeMessage(msg);
     } finally {

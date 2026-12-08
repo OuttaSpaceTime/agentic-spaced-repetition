@@ -192,6 +192,13 @@ describe("running", () => {
     expect((await runExercise(fill, ["collect"])).status).toBe("pass");
   });
 
+  it("a pass after a hint rates Hard, and a wrong try after one still rates nothing", async () => {
+    const res = await runExercise(fill, ["collect"], { hinted: true });
+    expect(res.status).toBe("pass");
+    expect(res.rating).toBe(2);
+    expect((await runExercise(fill, ["select"], { hinted: true })).rating).toBeNull();
+  });
+
   it("names a raised error in the case that raised it, with the runner's own frames cut", async () => {
     const res = await runExercise(fill, ["nope"]);
     expect(res.status).toBe("error");

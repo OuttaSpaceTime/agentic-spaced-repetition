@@ -88,6 +88,7 @@ export { getOverview } from "../core/overview.js";
 export { recentSessions } from "../core/recent-sessions.js";
 export { changeTokens } from "../core/change-tokens.js";
 export { Grader, type GradeCall } from "../core/grading.js";
+export { hintExercise, type ExerciseHint } from "../core/exercise-hints.js";
 export { rescheduleEasyDays } from "../core/easy-days.js";
 export { dumpDatabase, restoreDatabase } from "../core/db-dump.js";
 

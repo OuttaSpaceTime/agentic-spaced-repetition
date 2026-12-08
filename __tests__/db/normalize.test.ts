@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { normalizeDates } from "../../src/db/normalize.js";
-import { createDeck } from "../../src/core/deck-service.js";
+import { createDeck } from "../../src/core/deck/deck-service.js";
 import { getDb } from "../../src/db/client.js";
 
 describe("normalizeDates", () => {

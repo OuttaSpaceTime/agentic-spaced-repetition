@@ -10,7 +10,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { State } from "ts-fsrs";
 import { createServer } from "../../src/mcp/server.js";
-import { createDeck } from "../../src/core/deck-service.js";
+import { createDeck } from "../../src/core/deck/deck-service.js";
 import { getDb } from "../../src/db/client.js";
 
 let client: Client;

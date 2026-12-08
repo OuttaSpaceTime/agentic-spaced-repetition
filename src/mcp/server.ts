@@ -52,7 +52,7 @@ import {
   type ExerciseResult,
 } from "../sdk/index.js";
 
-/** A code card's exercise (src/core/exercises.ts). */
+/** A code card's exercise (src/core/exercises/exercises.ts). */
 const EXERCISE_SCHEMA = z.object({
   kind: z
     .enum(EXERCISE_KINDS)

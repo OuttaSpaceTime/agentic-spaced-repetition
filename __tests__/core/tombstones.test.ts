@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { createCard, deleteCard, deleteCards } from "../../src/core/card-service.js";
-import { createDeck, deleteDeck } from "../../src/core/deck-service.js";
+import { createCard, deleteCard, deleteCards } from "../../src/core/deck/card-service.js";
+import { createDeck, deleteDeck } from "../../src/core/deck/deck-service.js";
 import { getDb } from "../../src/db/client.js";
 
 let deckId: string;

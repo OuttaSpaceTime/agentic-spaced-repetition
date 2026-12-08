@@ -1,10 +1,9 @@
 import { isAbsolute, resolve } from "path";
-import { fileURLToPath } from "url";
 import { PrismaClient } from "@prisma/client";
 import { PrismaBetterSqlite3 } from "@prisma/adapter-better-sqlite3";
 
-/** The repo root, from src/db or build/db alike. */
-export const ROOT = fileURLToPath(new URL("../../", import.meta.url));
+export { ROOT } from "../root.js";
+import { ROOT } from "../root.js";
 
 let prisma: PrismaClient | undefined;
 const clientUrls = new WeakMap<PrismaClient, string>();

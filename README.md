@@ -14,7 +14,7 @@ What makes it an engine for agents rather than a flashcard app:
   dry-runs a draft; a card whose solution fails is refused at write time.
 - **LLM grading** of typed answers: the Claude API (Haiku) suggests a rating and a one-sentence
   reason against a fixed rubric. It only suggests; the person or agent rates.
-- **Write-time content rules** (`src/core/content-rules.ts`): HTML-only fields, an answer of at most
+- **Write-time content rules** (`src/core/content/content-rules.ts`): HTML-only fields, an answer of at most
   150 visible characters and three sentences, one question on the front, clozes only on code cards.
   A card that breaks them is rejected with a message that says how to fix it.
 - **Pressure and calibration.** `check_pressure` reports the review backlog and today's intake as

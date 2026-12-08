@@ -2,13 +2,13 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { State } from "ts-fsrs";
 import { createHandlers, toAppCard } from "../../src/app/handlers.js";
 import { dispatch } from "../../src/app/server.js";
-import { bucketForecast, bucketWeek, loadBars, restDayOf } from "../../src/core/overview.js";
-import { localDay } from "../../src/core/days.js";
-import { createCard, createCodeCard, updateCard, updateCodeCard } from "../../src/core/card-service.js";
-import { createDeck } from "../../src/core/deck-service.js";
+import { bucketForecast, bucketWeek, loadBars, restDayOf } from "../../src/core/reports/overview.js";
+import { localDay } from "../../src/core/scheduling/days.js";
+import { createCard, createCodeCard, updateCard, updateCodeCard } from "../../src/core/deck/card-service.js";
+import { createDeck } from "../../src/core/deck/deck-service.js";
 import { getDb } from "../../src/db/client.js";
 import type Anthropic from "@anthropic-ai/sdk";
-import type { GradeCall } from "../../src/core/grading.js";
+import type { GradeCall } from "../../src/core/claude/grading.js";
 
 let deckId: string;
 
@@ -57,7 +57,7 @@ const fakeGrade: GradeCall = async (body, signal) => {
     type: "message",
     role: "assistant",
     model: "claude-haiku-5-5",
-    // A code card's hint asks for its own shape (exercise-hints.ts).
+    // A code card's hint asks for its own shape (claude/hints.ts).
     content: [{
       type: "text",
       text: JSON.stringify(

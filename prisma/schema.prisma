@@ -26,7 +26,7 @@ model Card {
   // Parent card id when this row was created via createCard's inheritFrom
   // (a split/derive). Marks it as deck maintenance, not new intake.
   inheritedFrom String?
-  // A code card's exercise as JSON (src/core/exercises.ts), null on any other
+  // A code card's exercise as JSON (src/core/exercises/exercises.ts), null on any other
   // card. front and back are written from it, so every other reader of a card
   // works on one unchanged.
   exercise   String?
@@ -42,7 +42,7 @@ model Card {
   // Position in the (re)learning steps, ts-fsrs's learning_steps: Anki keeps
   // the same counter, and without it every learning card would restart at step 1.
   learningStep Int     @default(0)
-  // Leech enforcement (see src/core/leeches.ts)
+  // Leech enforcement (see src/core/deck/leeches.ts)
   // Stamped when the study loop serves this card at or over LEECH_LAPSES; a
   // stamp that is not covered by leechDeferredLapses blocks the next card.
   leechFlaggedAt      DateTime?
@@ -87,7 +87,7 @@ model Review {
 // What the developer wants done about a card, noted mid-study (Omvida's
 // Ctrl+N) so the session goes on: an edit to make, or something to understand
 // better. One per card, markdown, kept until a fix session resolves it
-// (src/core/card-notes.ts) and deleted with its card. A table rather than a
+// (src/core/deck/card-notes.ts) and deleted with its card. A table rather than a
 // Card column: a note is not the card's content, and writing one must not move
 // Card.updatedAt, which every reader takes for an edit of the card.
 model CardNote {

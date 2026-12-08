@@ -41,10 +41,10 @@ export async function openDeck(): Promise<{ db: PrismaClient; schemaPushed: bool
 
 export { databaseFile } from "../db/client.js";
 export { PACKAGE_VERSION } from "../core/version.js";
-export { localDay } from "../core/days.js";
+export { localDay } from "../core/scheduling/index.js";
 export { CARD_STATE_NAMES, parseTags, type CardStateName } from "../core/types.js";
 
-export { cardMaturity, isGrade } from "../core/scheduler.js";
+export { cardMaturity, isGrade } from "../core/scheduling/index.js";
 
 export {
   createCard,
@@ -63,8 +63,8 @@ export {
   getDueCards,
   countDueCards,
   findSimilar,
-} from "../core/card-service.js";
-export { listDeckStats, getDeckStats, deleteDeck, deckNames } from "../core/deck-service.js";
+} from "../core/deck/index.js";
+export { listDeckStats, getDeckStats, deleteDeck, deckNames } from "../core/deck/index.js";
 
 export {
   startSession,
@@ -77,22 +77,22 @@ export {
   skipCard,
   adjustSession,
   endSession,
-} from "../core/session-service.js";
+} from "../core/study/index.js";
 
-export { checkPressure, backlogHoldsNewBack, backlogNewCap } from "../core/pressure.js";
-export { checkCalibration } from "../core/calibration.js";
-export { deferLeech, leechPayload } from "../core/leeches.js";
-export { listCardNotes, resolveCardNote, setCardNote } from "../core/card-notes.js";
-export { getFullStats, getSessionHistory, recentlyStudied } from "../core/analytics-service.js";
-export { getOverview } from "../core/overview.js";
-export { recentSessions } from "../core/recent-sessions.js";
-export { changeTokens } from "../core/change-tokens.js";
-export { Grader, type GradeCall } from "../core/grading.js";
-export { hintExercise, type ExerciseHint } from "../core/exercise-hints.js";
-export { rescheduleEasyDays } from "../core/easy-days.js";
-export { dumpDatabase, restoreDatabase } from "../core/db-dump.js";
+export { checkPressure, backlogHoldsNewBack, backlogNewCap } from "../core/deck/index.js";
+export { checkCalibration } from "../core/reports/index.js";
+export { deferLeech, leechPayload } from "../core/deck/index.js";
+export { listCardNotes, resolveCardNote, setCardNote } from "../core/deck/index.js";
+export { getFullStats, getSessionHistory, recentlyStudied } from "../core/reports/index.js";
+export { getOverview } from "../core/reports/index.js";
+export { recentSessions } from "../core/study/index.js";
+export { changeTokens } from "../core/sync/index.js";
+export { Grader, type GradeCall } from "../core/claude/index.js";
+export { hintExercise, type ExerciseHint } from "../core/claude/index.js";
+export { rescheduleEasyDays } from "../core/study/index.js";
+export { dumpDatabase, restoreDatabase } from "../db/dump.js";
 
-export { clozeSides } from "../core/cloze.js";
+export { clozeSides } from "../core/content/index.js";
 export {
   EXERCISE_KINDS,
   LANGS,
@@ -104,11 +104,11 @@ export {
   runExercise,
   type ExerciseResult,
   type ExerciseView,
-} from "../core/exercises.js";
+} from "../core/exercises/index.js";
 
 // Plain-data readers and the sync writer, for callers outside TypeScript.
-export { cardRecords, reviewRecords, tombstoneIds } from "../core/card-records.js";
-export type { CardRecord, ReviewRecord, CardRecordFilter } from "../core/card-records.js";
-export { deckOverview, type DeckOverview } from "../core/deck-overview.js";
-export { applySync, parseSyncPlan } from "../core/sync-apply.js";
-export type { SyncPlan, SyncResult } from "../core/sync-apply.js";
+export { cardRecords, reviewRecords, tombstoneIds } from "../core/deck/index.js";
+export type { CardRecord, ReviewRecord, CardRecordFilter } from "../core/deck/index.js";
+export { deckOverview, type DeckOverview } from "../core/deck/index.js";
+export { applySync, parseSyncPlan } from "../core/sync/index.js";
+export type { SyncPlan, SyncResult } from "../core/sync/index.js";

@@ -1,4 +1,5 @@
 import { execFile } from "child_process";
+import { existsSync } from "fs";
 import { access, mkdir, readFile, realpath, rename } from "fs/promises";
 import { createRequire } from "module";
 import { homedir } from "os";
@@ -481,12 +482,19 @@ process.exit(0);
 export const PAGE = { width: 400, height: 240 };
 
 /**
- * Chromium's own binary. Not /usr/bin/chromium: that is a shell script which reads
+ * Where a Chromium may be: Arch's chromium package, then Google Chrome (which
+ * replaced it on the developer's machine on 2026-12-07; its new headless mode
+ * runs the harness unchanged). Each is the browser's own binary, not
+ * /usr/bin/chromium or google-chrome-stable: those are shell scripts that read
  * the user's flags, and the sandbox has no home to read them from.
  */
+const CHROMIUM_PATHS = ["/usr/lib/chromium/chromium", "/opt/google/chrome/chrome"];
+
+/** `FLASHCARD_CHROMIUM` if set, else the first of CHROMIUM_PATHS this machine has. */
 function chromiumPath(): string {
   const given = process.env.FLASHCARD_CHROMIUM;
-  return given != null && given !== "" ? given : "/usr/lib/chromium/chromium";
+  if (given != null && given !== "") return given;
+  return CHROMIUM_PATHS.find((p) => existsSync(p)) ?? CHROMIUM_PATHS[0];
 }
 
 /**
@@ -770,7 +778,7 @@ function makeRunner(lang: Lang): Runner {
         harness: HTML_HARNESS(chromiumPath()),
         // Node drives it; without Chromium there is nothing to drive.
         locate: () => access(chromiumPath()).then(locateNode, () => null),
-        missing: "no Chromium found: install chromium, or set FLASHCARD_CHROMIUM to its binary",
+        missing: "no Chromium found: install chromium or google-chrome, or set FLASHCARD_CHROMIUM to its binary",
         binds: (bin) => [...prefixBinds(bin), ...prefixBinds(chromiumPath()), "--ro-bind-try", "/etc/fonts", "/etc/fonts", "--ro-bind-try", "/var/cache/fontconfig", "/var/cache/fontconfig"],
         args: [...NODE_ARGS, "/exercise/harness.cjs", "/exercise/input.json"],
         timeoutMs: 10_000,

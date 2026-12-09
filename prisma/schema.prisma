@@ -144,3 +144,19 @@ model DeletedCard {
   cardId    String   @id
   deletedAt DateTime @default(now())
 }
+
+// The load check's forecast (src/core/load), kept a day: replaying the deck
+// for five years takes seconds, so it runs on the day's first check, and again
+// only when what it was computed from changes (the FSRS settings and daily
+// limits anki-sync mirrors from Anki, or the rating habits). One row a local
+// day, so the rows also say when the new-card limit last changed, which the
+// advice waits on. Nothing else reads it; dropping the table loses only the
+// cache and that history.
+model LoadForecast {
+  day         String   @id
+  fingerprint String
+  settings    String
+  forecasts   String
+  // When the forecast last ran: a rerun the same day (the inputs changed) moves it.
+  ranAt       DateTime @default(now())
+}

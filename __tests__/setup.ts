@@ -21,6 +21,7 @@ beforeEach(async () => {
   await db.deletedCard.deleteMany();
   await db.deck.deleteMany();
   await db.config.deleteMany();
+  await db.loadForecast.deleteMany();
 });
 
 beforeAll(async () => {

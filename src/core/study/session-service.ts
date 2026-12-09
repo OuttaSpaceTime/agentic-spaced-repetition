@@ -8,7 +8,8 @@ import {
   type SchedulableCard,
   type SchedulerParams,
 } from "../scheduling/index.js";
-import { dueReviewWhere, MIN_NEW_PER_SESSION, NEW_CARD_WHERE } from "../deck/index.js";
+import { dueReviewWhere, NEW_CARD_WHERE } from "../deck/index.js";
+import { newCardAllowance } from "./new-allowance.js";
 import { newBorrowedToday, planAhead, type AheadPlan } from "./study-ahead.js";
 import { isRestDay, type DailyLimits } from "../scheduling/index.js";
 import { MS_PER_DAY, startOfLocalDay } from "../scheduling/index.js";
@@ -172,6 +173,29 @@ export async function currentSchedulerParams(): Promise<SchedulerParams> {
   return schedulerParams(await readConfig());
 }
 
+/**
+ * What decides a day's workload, as Config mirrors it from Anki: the scheduler's
+ * inputs, the daily limits and the session caps. The load forecast (core/load)
+ * replays the deck under exactly these, so tuning FSRS or a limit in Anki moves
+ * the forecast with the next sync.
+ */
+export interface StudySettings {
+  params: SchedulerParams;
+  limits: DailyLimits;
+  sessionSize: number;
+  sessionMaxNew: number;
+}
+
+export async function currentStudySettings(): Promise<StudySettings> {
+  const saved = await readConfig();
+  return {
+    params: schedulerParams(saved),
+    limits: dailyLimits(saved),
+    sessionSize: saved.maxReviewCardsPerSession,
+    sessionMaxNew: saved.maxNewCardsPerSession,
+  };
+}
+
 /** The saved settings, created with the schema's defaults the first time. */
 async function readConfig(): Promise<Config> {
   const db = getDb();
@@ -291,15 +315,20 @@ export async function startSession(
   // in: 30 due make 30 + 3, 8 due make 8 + 22. The day's limit caps both.
   // A rest day brings no new cards (study ahead borrows them instead), and the
   // study days after it give up what it borrowed (rest-days.ts).
-  const borrowed = await newBorrowedToday(params, saved.newPerDay, now);
-  const dailyNewLeft = isRestDay(params.easyDays, now)
-    ? 0
-    : Math.max(0, saved.newPerDay - today.newCards - borrowed);
-  const fill = Math.max(MIN_NEW_PER_SESSION, config.maxReviewCardsPerSession - reviewQueue.length);
-  let maxNew = Math.min(config.maxNewCardsPerSession, fill, dailyNewLeft);
-  // Off (Anki's default), new cards count toward the review limit and get only what
-  // every due review leaves, not just this session's: a backlog keeps them out.
-  if (!saved.newCardsIgnoreReviewLimit) maxNew = Math.min(maxNew, Math.max(0, reviewBudget - dueReviews));
+  // The arithmetic is newCardAllowance's (new-allowance.ts), which the load
+  // forecast runs too.
+  const restDay = isRestDay(params.easyDays, now);
+  const maxNew = newCardAllowance({
+    restDay,
+    limits: dailyLimits(saved),
+    newToday: today.newCards,
+    borrowed: restDay ? 0 : await newBorrowedToday(params, saved.newPerDay, now),
+    sessionSize: config.maxReviewCardsPerSession,
+    sessionMaxNew: config.maxNewCardsPerSession,
+    reviewsQueued: reviewQueue.length,
+    dueReviews,
+    reviewBudget,
+  });
 
   const newCards = await db.card.findMany({
     where: { ...NEW_CARD_WHERE, ...scope },

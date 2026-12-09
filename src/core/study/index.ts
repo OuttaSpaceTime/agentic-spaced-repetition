@@ -5,6 +5,7 @@
  * files here can be renamed, split or merged without touching their callers.
  */
 export * from "./easy-days.js";
+export * from "./new-allowance.js";
 export * from "./recent-sessions.js";
 export * from "./session-service.js";
 export * from "./study-ahead.js";

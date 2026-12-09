@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { Command } from "commander";
-import { openDeck, databaseFile, getOverview, rescheduleEasyDays, dumpDatabase, restoreDatabase, localDay, PACKAGE_VERSION } from "../sdk/index.js";
+import { openDeck, databaseFile, getOverview, checkLoad, rescheduleEasyDays, dumpDatabase, restoreDatabase, localDay, PACKAGE_VERSION } from "../sdk/index.js";
 
 const program = new Command();
 
@@ -31,6 +31,16 @@ program
     // stdout is a machine interface (Omvida's bar reads it): the JSON and nothing else.
     const pendingLimit = intOption(opts.pending, "--pending", 0);
     console.log(JSON.stringify(await getOverview({ pendingLimit })));
+  });
+
+// --- load ---
+program
+  .command("load")
+  .description("The load check: reviews a day now, the forecast under Anki's settings, and advice on New cards/day, as JSON")
+  .option("--target <n>", "Reviews a day to settle at", "30")
+  .action(async (opts: { target: string }) => {
+    const target = intOption(opts.target, "--target", 1);
+    console.log(JSON.stringify(await checkLoad({ rules: { targetReviewsPerDay: target } }), null, 2));
   });
 
 // --- easy-days ---

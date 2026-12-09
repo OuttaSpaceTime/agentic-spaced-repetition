@@ -20,6 +20,7 @@ const RANK: Record<string, number> = {
   study: 3, // sessions, study ahead, easy days
   sync: 3, // anki-sync's writer, change stamps
   reports: 4, // overview, analytics, calibration
+  load: 4, // the load check: measure, forecast, advice
 };
 
 const CORE = "src/core";

@@ -85,6 +85,7 @@ export { deferLeech, leechPayload } from "../core/deck/index.js";
 export { listCardNotes, resolveCardNote, setCardNote } from "../core/deck/index.js";
 export { getFullStats, getSessionHistory, recentlyStudied } from "../core/reports/index.js";
 export { getOverview } from "../core/reports/index.js";
+export { checkLoad } from "../core/load/index.js";
 export { recentSessions } from "../core/study/index.js";
 export { changeTokens } from "../core/sync/index.js";
 export { Grader, type GradeCall } from "../core/claude/index.js";

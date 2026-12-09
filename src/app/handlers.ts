@@ -10,6 +10,7 @@ import {
   endSession,
   checkPressure,
   checkCalibration,
+  checkLoad,
   allCards,
   deleteCard,
   getCard,
@@ -72,7 +73,7 @@ import {
  *   So a card rated without waiting for Claude leaves no call running, and
  *   the app has no lifecycle of its own to keep. /study grades in the chat
  *   instead.
- * - App-only reads with no MCP tool: `overview`, `cards` (the whole deck),
+ * - App-only reads with no MCP tool: `overview`, `loadCheck`, `cards` (the whole deck),
  *   `stamp` (change tokens to poll), `notes`/`setNote`, `sessions`,
  *   `recentlyStudied`.
  * - Plain-data methods for callers that are not the app (the study repo's
@@ -175,6 +176,16 @@ export function createHandlers(deps: { gradeCall?: GradeCall } = {}): Record<str
   };
   return {
     overview: async (p) => getOverview({ pendingLimit: optNum(p, "pendingLimit") }),
+
+    // The load check (core/load): the last weeks, the forecast under Anki's
+    // settings and the advice on the new-card limit. The first call of a day
+    // runs the forecast (seconds, yielding so other requests go on); later
+    // ones read the day's stored row. `target` is the reviews a day to settle at.
+    loadCheck: async (p) => {
+      const target = optNum(p, "target");
+      if (target != null && (target < 1 || target > 1000)) throw new Error("parameter target must be between 1 and 1000");
+      return checkLoad(target == null ? {} : { rules: { targetReviewsPerDay: target } });
+    },
 
     // `ahead: true` on a rest day studies ahead (core study-ahead.ts): the share
     // the overview's `ahead` describes, its new cards capped by the same rule.

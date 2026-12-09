@@ -1,13 +1,21 @@
 import { getDb } from "../../db/client.js";
-import { parseTags } from "../types.js";
+import { State } from "ts-fsrs";
+import { CARD_STATE_NAMES, parseTags } from "../types.js";
 
 /**
  * The app's Home lists recent study sessions with what each exposed: the cards
- * that lapsed (rated Again) and the cards noted during it (card-notes.ts), so
+ * that lapsed (below) and the cards noted during it (card-notes.ts), so
  * a fix session can be started from there.
  *
- * Each session also carries its reviews, oldest first, so the app can show a
- * past session's summary the way it shows one just finished.
+ * A lapse is an Again on a card that was in Review, the one rating FSRS counts
+ * in Card.lapses: an Again on a new or learning card is part of learning it,
+ * and one on a relearning card is the same lapse still being relearned. A
+ * review row from before its state was kept (state null) still counts, as
+ * every Again did then, rather than hiding what it may have been.
+ *
+ * Each session also carries its reviews, oldest first, with the card's state
+ * before each, so the app can show a past session's summary the way it shows
+ * one just finished.
  *
  * Reviews carry no session id, so a session's reviews are the ones in its
  * window: from its start to its end, or, for one never closed (endTime stays
@@ -28,8 +36,8 @@ export interface SessionFlaws {
   lapses: { cardId: string; front: string }[];
   /** Cards whose open note was written during the session. */
   noted: string[];
-  /** Every review in the session's window, oldest first. */
-  reviews: { cardId: string; front: string; tags: string[]; rating: number; reviewedAt: string }[];
+  /** Every review in the session's window, oldest first; `state` is the card's before it, null on old rows. */
+  reviews: { cardId: string; front: string; tags: string[]; rating: number; state: string | null; reviewedAt: string }[];
 }
 
 export async function recentSessions(limit = 5): Promise<SessionFlaws[]> {
@@ -48,7 +56,7 @@ export async function recentSessions(limit = 5): Promise<SessionFlaws[]> {
   const [reviews, notes] = await Promise.all([
     db.review.findMany({
       where: { reviewedAt: { gte: from, lte: to } },
-      select: { cardId: true, rating: true, reviewedAt: true, card: { select: { front: true, tags: true } } },
+      select: { cardId: true, rating: true, state: true, reviewedAt: true, card: { select: { front: true, tags: true } } },
       orderBy: { reviewedAt: "asc" },
     }),
     notesIn(from, to),
@@ -60,7 +68,7 @@ export async function recentSessions(limit = 5): Promise<SessionFlaws[]> {
     const lapsed: SessionFlaws["lapses"] = [];
     const mine = reviews.filter((r) => inside(r.reviewedAt));
     for (const r of mine) {
-      if (r.rating !== 1 || seen.has(r.cardId)) continue;
+      if (!isLapse(r) || seen.has(r.cardId)) continue;
       seen.add(r.cardId);
       lapsed.push({ cardId: r.cardId, front: r.card.front });
     }
@@ -78,10 +86,15 @@ export async function recentSessions(limit = 5): Promise<SessionFlaws[]> {
         front: r.card.front,
         tags: parseTags(r.card.tags),
         rating: r.rating,
+        state: r.state === null ? null : (CARD_STATE_NAMES[r.state] ?? null),
         reviewedAt: r.reviewedAt.toISOString(),
       })),
     };
   });
+}
+
+function isLapse(r: { rating: number; state: number | null }): boolean {
+  return r.rating === 1 && (r.state === null || r.state === State.Review);
 }
 
 /** Notes written in a time window. */

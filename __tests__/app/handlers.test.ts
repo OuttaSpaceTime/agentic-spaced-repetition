@@ -289,6 +289,24 @@ describe("app handlers", () => {
     expect(reviews[1].map((r) => r.cardId)).toEqual([a.id, b.id, a.id]);
   });
 
+  it("counts a lapse only for a card that was in Review: new, learning and relearning Agains are not", async () => {
+    const [a, b, c, d] = await seed(4, { state: State.Review });
+    const db = getDb();
+    const t = Date.now();
+    const review = (cardId: string, rating: number, state: State, ago: number) =>
+      db.review.create({ data: { cardId, rating, state, stability: 1, difficulty: 5, elapsedDays: 0, reviewedAt: new Date(t - ago) } });
+    await db.studySession.create({ data: { startTime: new Date(t - 60_000), cardsReviewed: 5, accuracy: 0 } });
+    await review(a.id, 1, State.New, 50_000);
+    await review(a.id, 1, State.Learning, 45_000);
+    await review(b.id, 1, State.Relearning, 40_000);
+    await review(c.id, 1, State.Review, 35_000);
+    await review(d.id, 3, State.Review, 30_000);
+
+    const [s] = (await h.sessions({})) as { lapses: { cardId: string }[]; reviews: { cardId: string; state: string | null }[] }[];
+    expect(s.lapses.map((l) => l.cardId)).toEqual([c.id]);
+    expect(s.reviews.map((r) => r.state)).toEqual(["new", "learning", "relearning", "review", "review"]);
+  });
+
   it("grades, and the next card or the session's end aborts a grade still running", async () => {
     await seed(2, { state: State.Review });
     const s = (await h.startSession({})) as { sessionId: string };

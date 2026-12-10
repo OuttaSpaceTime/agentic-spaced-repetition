@@ -48,8 +48,30 @@ export const GIVE_UP_RATING = 1;
 export interface ExerciseCase {
   /** Evaluated after the source. */
   expr: string;
-  /** What it must equal, as an expression; a predict card's answer. */
+  /** What it must equal, as an expression; a predict card's answer, which can be an outcome instead (OUTCOMES). */
   goal: string;
+}
+
+/**
+ * What a prediction can answer instead of a value, after Execute Program: that the
+ * case raises ("error"), or that the compiler refuses the code ("type error", which
+ * only TypeScript can give). The developer asked for both on 2026-12-10, to learn to
+ * see the error coming, not only the value. Known by the words alone, in any case and
+ * spacing, so on a predict card they never name a variable. They are what the
+ * language really does: a case that doesn't parse is an "error" where the runtime
+ * parses it (a SyntaxError raised), and a "type error" in TypeScript, whose compiler
+ * reads it first. `TypeError` stays an
+ * expression, and a wrong answer: it is JavaScript's class for a runtime error, and
+ * telling the two apart is what such a card teaches. Only predictions have them: a
+ * fill or compose card's goal is a value to reach.
+ */
+export const OUTCOMES = ["error", "type error"] as const;
+export type Outcome = (typeof OUTCOMES)[number];
+
+/** The outcome an answer names, or null when it is a value. */
+export function outcomeNamed(answer: string): Outcome | null {
+  const words = answer.trim().split(/\s+/).join(" ").toLowerCase();
+  return OUTCOMES.find((o) => o === words) ?? null;
 }
 
 export interface Exercise {
@@ -77,6 +99,8 @@ export interface ExerciseView {
   answers: number;
   /** Whether a run draws something: its results have a `picture`. */
   pictured: boolean;
+  /** What a prediction may answer instead of a value, in this language (OUTCOMES); empty on the other kinds. */
+  outcomes: Outcome[];
 }
 
 export type ExerciseStatus = "pass" | "wrong" | "error" | "timeout" | "unavailable" | "incomplete";
@@ -84,10 +108,10 @@ export type ExerciseStatus = "pass" | "wrong" | "error" | "timeout" | "unavailab
 export interface ExerciseCaseResult {
   expr: string;
   pass: boolean;
-  /** What `expr` evaluated to, as the language prints it. */
+  /** What `expr` evaluated to, as the language prints it; null when it raised or the compiler refused it. */
   actual: string | null;
   goal: string | null;
-  /** What raised while evaluating this case. */
+  /** What raised while evaluating this case or its goal, or the compiler's refusal of it. */
   error: string | null;
 }
 
@@ -161,6 +185,9 @@ export function validateExercise(ex: Exercise): string[] {
     problems.push("cases: no cloze markup in an expr or a goal");
   }
   if (ex.kind === "predict" && blanks.length > 0) problems.push("a predict card has no blanks: it asks for each case's goal");
+  if (ex.kind === "predict" && !runnerFor(ex.lang).typeChecks && ex.cases.some((c) => outcomeNamed(c.goal) === "type error")) {
+    problems.push(`cases: a goal of type error needs a language with a type check, and ${ex.lang} has none`);
+  }
   if (ex.kind !== "predict" && blanks.length === 0) problems.push(`a ${ex.kind} card needs at least one {{c1::blank}} in its source`);
   for (const v of [...validateCardContent(ex.brief), ...validateQuestion(ex.brief)]) problems.push(`brief: ${v}`);
   for (const v of [...validateCardContent(ex.explain), ...validateAnswer(ex.explain)]) problems.push(`explain: ${v}`);
@@ -222,6 +249,7 @@ export function exerciseView(ex: Exercise): ExerciseView {
     cases: ex.cases.map((c) => ({ expr: c.expr, goal: predict ? null : c.goal })),
     answers: predict ? ex.cases.length : blank,
     pictured: ex.lang === "html",
+    outcomes: predict ? OUTCOMES.filter((o) => o !== "type error" || runnerFor(ex.lang).typeChecks) : [],
   };
 }
 
@@ -275,16 +303,55 @@ async function runCases(lang: Lang, source: string, cases: ExerciseCase[], signa
   return fromSandbox(run, results, reported?.error ?? run.failure);
 }
 
-/** A prediction's outcome says nothing of the real value until it is right. */
+/**
+ * A prediction, run: each answer a value or an outcome (OUTCOMES). An outcome's case
+ * is sent with no goal, so only its expression runs, and it passes when the case
+ * really ended that way. A source the compiler refused is every case's type error;
+ * any other error in the source is the card's or the runner's, and stays an error.
+ */
+async function runPrediction(ex: Exercise, answers: string[], signal?: AbortSignal): Promise<ExerciseResult> {
+  const named = answers.map(outcomeNamed);
+  const sent = ex.cases.map((c, i) => ({ expr: c.expr, goal: named[i] == null ? answers[i] : null }));
+  const run = await runSandboxed({ lang: ex.lang, source: ex.source, cases: sent }, signal);
+  const report = run.report;
+  const refused = report?.error != null && report.typeError === true;
+  if (run.status !== "ran" || report == null || (report.error != null && !refused)) {
+    return fromSandbox(run, [], report?.error ?? run.failure);
+  }
+  const cases = ex.cases.map((c, i): ExerciseCaseResult => {
+    const got = refused
+      ? { pass: false, actual: null, goal: null, error: report.error, typeError: true }
+      : report.cases[i];
+    const real: Outcome | null = got.typeError === true ? "type error" : got.error != null && got.actual == null ? "error" : null;
+    const answer = named[i];
+    return {
+      expr: c.expr,
+      pass: answer == null ? got.pass : real === answer,
+      actual: got.actual,
+      // Where no goal ran (an outcome, or a compiler that refused first), what was typed.
+      goal: answer ?? got.goal ?? answers[i],
+      error: got.error,
+    };
+  });
+  const status: ExerciseStatus = cases.every((c) => c.pass) ? "pass" : cases.some(goalRaised) ? "error" : "wrong";
+  return { ...fromSandbox(run, cases, null), status, rating: status === "pass" ? PASS_RATING : null };
+}
+
+/** An error beside a value is the goal's: the developer's typo, not the code's outcome. */
+function goalRaised(c: ExerciseCaseResult): boolean {
+  return c.error != null && c.actual != null;
+}
+
+/**
+ * A prediction's outcome says nothing of the real value until it is right, and
+ * nothing of a real error either, as that can be the answer. A typo in what was
+ * typed is still said: it gives nothing away.
+ */
 function hideUnlessPassed(result: ExerciseResult): ExerciseResult {
   if (result.status === "pass") return result;
-  return {
-    ...result,
-    output: "",
-    stderr: "",
-    picture: null,
-    cases: result.cases.map((c) => ({ ...c, actual: null })),
-  };
+  // A top-level error stays: runPrediction leaves one only when it is the card's or the runner's.
+  const cases = result.cases.map((c) => ({ ...c, actual: null, error: goalRaised(c) ? c.error : null }));
+  return { ...result, output: "", stderr: "", picture: null, cases };
 }
 
 const emptyResult = (status: ExerciseStatus): ExerciseResult => ({
@@ -315,7 +382,7 @@ export async function runExercise(
   if (given.some((a) => a.trim() === "")) return emptyResult("incomplete");
   const result =
     ex.kind === "predict"
-      ? hideUnlessPassed(await runCases(ex.lang, ex.source, ex.cases.map((c, i) => ({ expr: c.expr, goal: given[i] })), signal))
+      ? hideUnlessPassed(await runPrediction(ex, given, signal))
       : await runCases(ex.lang, filled(ex.source, given), ex.cases, signal);
   return result.status === "pass"
     ? { ...result, explain: ex.explain, rating: hinted ? HINTED_PASS_RATING : PASS_RATING }
@@ -325,7 +392,8 @@ export async function runExercise(
 /** The solution, run, for a card given up on. */
 export async function revealExercise(ex: Exercise): Promise<ExerciseReveal> {
   const answers = ex.kind === "predict" ? ex.cases.map((c) => c.goal) : blanksOf(ex.source);
-  const result = await runCases(ex.lang, filled(ex.source, answers), ex.cases);
+  const result =
+    ex.kind === "predict" ? await runPrediction(ex, answers) : await runCases(ex.lang, filled(ex.source, answers), ex.cases);
   return { result: { ...result, rating: null }, explain: ex.explain, answers, rating: GIVE_UP_RATING };
 }
 

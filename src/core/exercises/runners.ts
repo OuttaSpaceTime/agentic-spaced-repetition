@@ -15,8 +15,13 @@ import { ROOT } from "../../root.js";
  * Every harness does the same: evaluate the source, then each case's expression
  * and goal, compare them as values the language's own way, and write
  * `{error, cases: [{pass, actual, goal, error}]}` to fd 3. A syntax or type error
- * in the source is `error`, which stops before any case. HTML's adds `picture`, the
- * page as a PNG in base64.
+ * in the source is `error`, which stops before any case. A case's `actual` is null
+ * exactly when its expression raised; an error beside a value is the goal's. A case
+ * whose goal is null has only its expression evaluated: a prediction answered
+ * "error" or "type error" has no value to compare (exercises.ts). TypeScript's marks
+ * what its compiler refused `typeError: true`, the whole report's when it is in the
+ * source, a case's when it is in that case's expression, which then doesn't run.
+ * HTML's adds `picture`, the page as a PNG in base64.
  */
 
 export const LANGS = ["ruby", "python", "javascript", "typescript", "postgres", "html"] as const;
@@ -41,6 +46,8 @@ export interface Runner {
   comment: string;
   /** What a blank holds when nothing is typed: a card passing with it asks nothing. */
   nothing: string;
+  /** Whether a compiler checks types before the run, so a prediction can be "type error". */
+  typeChecks: boolean;
   /** Its own limits, where the sandbox's would stop it from starting at all. */
   limits?: Partial<Limits>;
 }
@@ -155,14 +162,19 @@ Module.new do
     "(could not inspect: #{e.class})"
   end
 
+  # ran: the expression gave a value, so an error raised after it (a == that raises)
+  # keeps that value beside it, and doesn't read as the case raising.
   def self.judge(item, index)
+    ran = false
     actual, error = attempt(item["expr"], "case #{index + 1}")
     return { pass: false, actual: nil, goal: nil, error: error } if error
+    ran = true
+    return { pass: false, actual: shown(actual), goal: nil, error: nil } if item["goal"].nil?
     goal, error = attempt(item["goal"], "goal #{index + 1}")
     return { pass: false, actual: shown(actual), goal: nil, error: error } if error
     { pass: actual == goal, actual: shown(actual), goal: shown(goal), error: nil }
   rescue Exception => e
-    { pass: false, actual: nil, goal: nil, error: describe(e) }
+    { pass: false, actual: ran ? shown(actual) : nil, goal: nil, error: describe(e) }
   end
 
   def self.run(input)
@@ -216,15 +228,20 @@ def attempt(code, name, mode, ns):
     except BaseException as e:
         return None, describe(e)
 
+# ran: as Ruby's, a value the expression gave stays beside an error raised after it.
 def judge(item, i, ns):
+    ran = False
+    actual = None
     try:
         actual, error = attempt(item["expr"], f"case {i + 1}", "eval", ns)
         if error: return {"pass": False, "actual": None, "goal": None, "error": error}
+        ran = True
+        if item["goal"] is None: return {"pass": False, "actual": shown(actual), "goal": None, "error": None}
         goal, error = attempt(item["goal"], f"goal {i + 1}", "eval", ns)
         if error: return {"pass": False, "actual": shown(actual), "goal": None, "error": error}
         return {"pass": bool(same(actual, goal)), "actual": shown(actual), "goal": shown(goal), "error": None}
     except BaseException as e:
-        return {"pass": False, "actual": None, "goal": None, "error": describe(e)}
+        return {"pass": False, "actual": shown(actual) if ran else None, "goal": None, "error": describe(e)}
 
 def run(data):
     ns = {"__name__": "__main__"}
@@ -258,8 +275,9 @@ const vm = require("node:vm");
 const util = require("node:util");
 const fs = require("node:fs");
 
+// Never empty: \`throw ""\` is still a throw, and "" would read as none.
 function describe(e) {
-  if (!(e instanceof Error)) return String(e);
+  if (!(e instanceof Error)) return String(e) || "(threw " + util.inspect(e) + ")";
   const mine = /(?:\(|at )(main\.js|case \d+|goal \d+):(\d+)/;
   const frames = String(e.stack).split("\n").map((l) => l.match(mine)).filter(Boolean);
   const where = e.name === "SyntaxError" ? String(e.stack).split("\n")[0].match(/^(main\.js|case \d+|goal \d+):(\d+)/) : null;
@@ -295,18 +313,24 @@ async function attempt(prepare, code, file, parenthesised) {
 
 async function judge(prepare, item, i) {
   const [actual, error] = await attempt(prepare, item.expr, "case " + (i + 1), true);
-  if (error) return { pass: false, actual: null, goal: null, error };
+  if (error != null) return { pass: false, actual: null, goal: null, error };
+  if (item.goal == null) return { pass: false, actual: shown(actual), goal: null, error: null };
   const [goal, goalError] = await attempt(prepare, item.goal, "goal " + (i + 1), true);
-  if (goalError) return { pass: false, actual: shown(actual), goal: null, error: goalError };
+  if (goalError != null) return { pass: false, actual: shown(actual), goal: null, error: goalError };
   return { pass: util.isDeepStrictEqual(actual, goal), actual: shown(actual), goal: shown(goal), error: null };
 }
 
-async function run(prepare, input, early) {
-  if (early) return { error: early, cases: [] };
+// refused: what TypeScript's compiler refused, null for JavaScript. In the source, it
+// stops everything; in a case's expression, only that case, which doesn't run.
+async function run(prepare, input, refused) {
+  if (refused?.source) return { error: refused.source, typeError: true, cases: [] };
   const [, error] = await attempt(prepare, input.source, "main.js", false);
-  if (error) return { error, cases: [] };
+  if (error != null) return { error, cases: [] };
   const cases = [];
-  for (let i = 0; i < input.cases.length; i++) cases.push(await judge(prepare, input.cases[i], i));
+  for (let i = 0; i < input.cases.length; i++) {
+    const own = refused?.cases[i];
+    cases.push(own ? { pass: false, actual: null, goal: null, error: own, typeError: true } : await judge(prepare, input.cases[i], i));
+  }
   return { error: null, cases };
 }
 
@@ -327,9 +351,11 @@ run((code, wrap) => (wrap ? "(" + code + "\n)" : code), input, null).then((r) =>
 /**
  * Type-checked first, with `tsc --strict`: a card about what the compiler rejects is
  * the reason to use TypeScript. The source and every case's expression are one file,
- * so a case sees the source's types. Each snippet is also a file of its own, compiled
- * to JavaScript without a check, and that is what runs. The two compilations go side
- * by side, before any case. The compiler is TypeScript 7's native one, a process
+ * so a case sees the source's types. An error in the source stops every case; one in
+ * a case's expression is that case's, by its line, and the other cases still run, so
+ * one card can ask which of its calls the compiler refuses. Each snippet is also a
+ * file of its own, compiled to JavaScript without a check, and that is what runs. The
+ * two compilations go side by side, before any case. The compiler is TypeScript 7's native one, a process
  * rather than a library: loading the JavaScript one and its lib took 0.4 s of every
  * run. The files go in /tmp, which is the one place the sandbox lets a run write; lib
  * is beside the binary, mounted read-only. Only `console` is declared: there is no
@@ -361,7 +387,7 @@ async function typeErrors() {
   fs.writeFileSync("/tmp/main.ts", text);
   fs.writeFileSync("/tmp/env.d.ts", "declare const console: { log(...a: unknown[]): void; error(...a: unknown[]): void; warn(...a: unknown[]): void };\n");
   const printed = await tsc(["--strict", "--noEmit", "--skipLibCheck", "--lib", "es2023", "--module", "es2015", "--moduleDetection", "force", "env.d.ts", "main.ts"]);
-  if (printed === "") return null;
+  if (printed === "") return { source: null, cases: [] };
   // One error each, the lines of a longer message with it. One without a place is the
   // code's too when it is about types (TS2318, for a "using" that this lib has no type
   // for) and stands at line 1; any other is the compiler's own, its options or its files.
@@ -370,17 +396,18 @@ async function typeErrors() {
   if (own) throw new Error(own);
   const found = errors.map((d) => d.match(/^(?:main\.ts\((\d+),\d+\): )?(error [^]*)$/));
   const sourceLines = input.source.split("\n").length;
-  return found.slice(0, 10).map((d) => {
+  const source = [];
+  const cases = input.cases.map(() => []);
+  for (const d of found) {
     const line = Number(d[1] ?? 1);
+    if (line <= sourceLines) { source.push("TypeScript main.ts:" + line + ": " + d[2]); continue; }
     // Past the source are the cases: line sourceLines + 1 is the first one.
-    let place = "main.ts:" + line;
-    if (line > sourceLines) {
-      let n = 0, upTo = sourceLines;
-      for (const c of input.cases) { upTo += c.expr.split("\n").length + 1; n++; if (line <= upTo) break; }
-      place = "case " + n;
-    }
-    return "TypeScript " + place + ": " + d[2];
-  }).join("\n");
+    let n = 0, upTo = sourceLines;
+    for (const c of input.cases) { upTo += c.expr.split("\n").length + 1; n++; if (line <= upTo) break; }
+    cases[n - 1].push("TypeScript case " + n + ": " + d[2]);
+  }
+  const said = (list) => (list.length === 0 ? null : list.slice(0, 10).join("\n"));
+  return { source: said(source), cases: cases.map(said) };
 }
 
 const snippet = (code, wrap) => (wrap ? "(" + code + "\n)" : code);
@@ -389,7 +416,7 @@ const snippet = (code, wrap) => (wrap ? "(" + code + "\n)" : code);
 // changes. Each is compiled on its own (isolatedModules). Its errors are the check's to
 // say, but a /tmp too full for a file leaves it empty, and an empty case is undefined.
 async function compiled() {
-  const codes = input.cases.flatMap((c) => [c.expr, c.goal]);
+  const codes = input.cases.flatMap((c) => (c.goal == null ? [c.expr] : [c.expr, c.goal]));
   const texts = [...new Set([input.source, ...codes.flatMap((code) => [snippet(code, true), code])])];
   fs.mkdirSync("/tmp/ts");
   texts.forEach((text, i) => fs.writeFileSync("/tmp/ts/" + i + ".ts", text));
@@ -405,7 +432,7 @@ async function compiled() {
 
 Promise.all([typeErrors(), compiled()])
   .then(
-    ([early, js]) => run((code, wrap) => js.get(snippet(code, wrap)), input, early),
+    ([refused, js]) => run((code, wrap) => js.get(snippet(code, wrap)), input, refused),
     (e) => ({ error: "could not type-check: " + describe(e), cases: [] }),
   )
   .then((r) => { report(r); process.exit(0); });
@@ -453,6 +480,7 @@ async function judge(db, item, i) {
     return { pass: false, actual: null, goal: null, error: "case " + (i + 1) + ": " + message(e) };
   }
   await db.exec("ROLLBACK").catch(() => {});
+  if (item.goal == null) return { pass: false, actual: shown(actual), goal: null, error: null };
   let goal;
   try { goal = parseGoal(item.goal); }
   catch (e) { return { pass: false, actual: shown(actual), goal: null, error: "goal " + (i + 1) + ": " + message(e) }; }
@@ -582,12 +610,16 @@ async function valueOf(code) {
   }
   if (result.objectId === undefined) return { value: result.value };
   const copy = await send("Runtime.callFunctionOn", { objectId: result.objectId, functionDeclaration: plainOrThrow, returnByValue: true });
-  return copy.exceptionDetails ? { error: thrown(copy.exceptionDetails) } : { value: copy.result.value };
+  // Not the code raising, but the harness unable to compare what it gave.
+  return copy.exceptionDetails ? { error: thrown(copy.exceptionDetails), uncopyable: true } : { value: copy.result.value };
 }
 
 async function judgeInPage(item, i) {
   const actual = await valueOf(item.expr);
-  if (actual.error) return { pass: false, actual: null, goal: null, error: "case " + (i + 1) + ": " + actual.error };
+  // A value that can't be copied out still means the case ran: a prediction of "error" is wrong.
+  if (actual.error && !actual.uncopyable) return { pass: false, actual: null, goal: null, error: "case " + (i + 1) + ": " + actual.error };
+  if (actual.error) return { pass: false, actual: "(a value that can't be compared)", goal: null, error: "case " + (i + 1) + ": " + actual.error };
+  if (item.goal == null) return { pass: false, actual: shown(actual.value), goal: null, error: null };
   const goal = await valueOf(item.goal);
   if (goal.error) return { pass: false, actual: shown(actual.value), goal: null, error: "goal " + (i + 1) + ": " + goal.error };
   return { pass: util.isDeepStrictEqual(actual.value, goal.value), actual: shown(actual.value), goal: shown(goal.value), error: null };
@@ -716,6 +748,7 @@ function makeRunner(lang: Lang): Runner {
         timeoutMs: 5000,
         comment: "#",
         nothing: "nil",
+        typeChecks: false,
       };
     case "python":
       return {
@@ -729,6 +762,7 @@ function makeRunner(lang: Lang): Runner {
         timeoutMs: 5000,
         comment: "#",
         nothing: "None",
+        typeChecks: false,
       };
     case "javascript":
       return {
@@ -741,6 +775,7 @@ function makeRunner(lang: Lang): Runner {
         timeoutMs: 5000,
         comment: "//",
         nothing: "null",
+        typeChecks: false,
       };
     case "typescript": {
       const dir = nativeTypescriptDir();
@@ -755,6 +790,7 @@ function makeRunner(lang: Lang): Runner {
         timeoutMs: 10_000,
         comment: "//",
         nothing: "null",
+        typeChecks: true,
       };
     }
     case "postgres": {
@@ -770,6 +806,7 @@ function makeRunner(lang: Lang): Runner {
         timeoutMs: 10_000,
         comment: "--",
         nothing: "NULL",
+        typeChecks: false,
       };
     }
     case "html":
@@ -788,6 +825,7 @@ function makeRunner(lang: Lang): Runner {
         nothing: "",
         // Chromium reserves far more address space than it uses and dies under a cap
         // on that, so what each process writes to is capped. It starts more threads than 64.
+        typeChecks: false,
         limits: { memory: `--data=${1024 * 1024 * 1024}`, processes: 256, tmpfs: 128 * 1024 * 1024 },
       };
     default:
@@ -802,6 +840,7 @@ function makeRunner(lang: Lang): Runner {
         timeoutMs: 0,
         comment: "#",
         nothing: "nil",
+        typeChecks: false,
       };
   }
 }

@@ -62,7 +62,7 @@ const EXERCISE_SCHEMA = z.object({
   lang: z
     .enum(LANGS)
     .describe(
-      "What runs it. ruby, python, javascript: cases are expressions, compared as values. typescript: type-checked with tsc --strict first, then run; a type error stops before any case. postgres: source is SQL that sets up an empty database, each case's expr is one query and its goal the rows, as an array of row arrays ([[1, \"ada\"]]); add ORDER BY when order matters. html: source is a page with its CSS in a <style>, rendered 400 by 240 pixels in Chromium; each case is JavaScript in the page, with box(selector) giving {x, y, width, height} in whole pixels and css(selector, property) the computed value."
+      "What runs it. ruby, python, javascript: cases are expressions, compared as values. typescript: type-checked with tsc --strict first, then run; a type error in the source stops every case, one in a case's expr only that case. postgres: source is SQL that sets up an empty database, each case's expr is one query and its goal the rows, as an array of row arrays ([[1, \"ada\"]]); add ORDER BY when order matters. html: source is a page with its CSS in a <style>, rendered 400 by 240 pixels in Chromium; each case is JavaScript in the page, with box(selector) giving {x, y, width, height} in whole pixels and css(selector, property) the computed value."
     ),
   brief: z.string().describe("What to solve, one or two sentences of simple HTML. Must not give the answer away."),
   source: z
@@ -74,7 +74,7 @@ const EXERCISE_SCHEMA = z.object({
     .array(z.object({ expr: z.string(), goal: z.string() }))
     .min(1)
     .describe(
-      "Each is evaluated after the source: expr must equal goal, compared as values, so write goal as an expression (\"[1, 2]\", \"nil\"). A predict card asks for each goal."
+      "Each is evaluated after the source: expr must equal goal, compared as values, so write goal as an expression (\"[1, 2]\", \"nil\"). A predict card asks for each goal, which can instead be error (the case raises) or type error (typescript only: the compiler refuses the source or that case's expr)."
     ),
   explain: z.string().describe("The one-clause why, shown once it is over. Simple HTML, same limits as a card's back."),
 });
@@ -364,7 +364,7 @@ export function createServer(): McpServer {
     "run_code_card",
     {
       description:
-        "Check answers to a saved code card by really running them: one answer per blank, or per case on a predict card. Returns `status` (pass, wrong, error, timeout, incomplete, unavailable), each case's value, what was printed, and on a pass `rating` (3, Good) and `explain`. Wrong tries and errors cost nothing and can be repeated. Nothing is written: submit_review does that, with the rating given. A predict card's real values stay hidden until it passes.",
+        "Check answers to a saved code card by really running them: one answer per blank, or per case on a predict card. Returns `status` (pass, wrong, error, timeout, incomplete, unavailable), each case's value, what was printed, and on a pass `rating` (3, Good) and `explain`. Wrong tries and errors cost nothing and can be repeated. Nothing is written: submit_review does that, with the rating given. On a predict card, an answer of error or type error predicts that outcome instead of a value; its real values and errors stay hidden until it passes.",
       inputSchema: { cardId: z.string(), answers: z.array(z.string()) },
     },
     async (args) => j(unpictured(await runExercise(await getCodeCardExercise(args.cardId), args.answers)))

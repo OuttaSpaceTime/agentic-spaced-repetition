@@ -4,6 +4,7 @@ import {
   checkExercise,
   exerciseSides,
   exerciseView,
+  outcomeNamed,
   parseExercise,
   revealExercise,
   runExercise,
@@ -125,6 +126,9 @@ describe("the card's sides", () => {
     expect(shown).not.toContain("[1, 2]\"");
     expect(exerciseView(predict).cases).toEqual([{ expr: "r", goal: null }]);
     expect(exerciseView(predict).answers).toBe(1);
+    expect(exerciseView(predict).outcomes).toEqual(["error"]);
+    expect(exerciseView({ ...predict, lang: "typescript" }).outcomes).toEqual(["error", "type error"]);
+    expect(exerciseView(fill).outcomes).toEqual([]);
     const view = exerciseView(fill);
     expect(JSON.stringify(view.parts)).not.toContain('"map"');
     expect(view.parts[1]).toEqual({ blank: 0, multiline: false });
@@ -136,6 +140,13 @@ describe("the card's sides", () => {
 describe("validating", () => {
   it("passes a good one of each kind", () => {
     for (const ex of [predict, fill, compose]) expect(validateExercise(ex)).toEqual([]);
+  });
+
+  it("refuses a predicted type error outside TypeScript, and knows the outcome words", () => {
+    expect(validateExercise({ ...predict, cases: [{ expr: "r", goal: "type error" }] }).join()).toMatch(/needs a language with a type check, and ruby has none/);
+    expect(validateExercise({ ...predict, cases: [{ expr: "r", goal: "error" }] })).toEqual([]);
+    expect(validateExercise({ ...predict, lang: "typescript", cases: [{ expr: "r", goal: "type error" }] })).toEqual([]);
+    expect([" Error ", "type   error", "TYPE ERROR", "TypeError", "errors"].map(outcomeNamed)).toEqual(["error", "type error", "type error", null, null]);
   });
 
   it("names what is wrong", () => {

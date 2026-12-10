@@ -39,7 +39,9 @@ const LIMITS: Limits = { memory: `--as=${2 * 1024 * 1024 * 1024}`, processes: 64
 
 export interface SandboxReport {
   error: string | null;
-  cases: Array<{ pass: boolean; actual: string | null; goal: string | null; error: string | null }>;
+  /** TypeScript's compiler refused the source (runners.ts). */
+  typeError?: boolean;
+  cases: Array<{ pass: boolean; actual: string | null; goal: string | null; error: string | null; typeError?: boolean }>;
   /** The page, as a PNG in base64: only HTML has one. */
   picture?: string;
 }

@@ -156,13 +156,25 @@ describe("typescript", () => {
     expect(res.report?.cases).toEqual([]);
   }, 15_000);
 
-  it("type-checks a case's expression too", async () => {
+  it("type-checks a case's expression too, as that case's error alone", async () => {
     const res = await runSandboxed({
       lang: "typescript",
       source: "function f(n: number) { return n; }",
-      cases: [{ expr: "f('a')", goal: "1" }],
+      cases: [{ expr: "f('a')", goal: "1" }, { expr: "f(2)", goal: "2" }],
     });
-    expect(res.report?.error).toMatch(/case 1: error TS2345/);
+    expect(res.report?.error).toBeNull();
+    expect(res.report?.cases[0]).toMatchObject({ pass: false, actual: null, typeError: true });
+    expect(res.report?.cases[0].error).toMatch(/case 1: error TS2345/);
+    expect(res.report?.cases[1]).toMatchObject({ pass: true, error: null });
+  }, 15_000);
+
+  it("marks a refused source as a type error, and a runtime error as none", async () => {
+    const refused = await runSandboxed({ lang: "typescript", source: "const n: number = 'x';", cases: [{ expr: "n", goal: null }] });
+    expect(refused.report?.typeError).toBe(true);
+    const thrown = await runSandboxed({ lang: "typescript", source: "", cases: [{ expr: "JSON.parse('x')", goal: null }] });
+    expect(thrown.report?.cases[0]).toMatchObject({ actual: null });
+    expect(thrown.report?.cases[0].typeError).toBeUndefined();
+    expect(thrown.report?.cases[0].error).toMatch(/SyntaxError/);
   }, 15_000);
 
   it("reports a syntax error, a message's further lines, and ten errors at most", async () => {
@@ -433,4 +445,103 @@ describe("html", () => {
     const idle = await checkExercise({ ...html, source: html.source.replace("justify-content: space-between", "color: red"), cases: [{ expr: "box('#c').width", goal: "50" }] });
     expect(idle.problems.join()).toMatch(/every blank empty, so it asks nothing/);
   }, 30_000);
+});
+
+/**
+ * A prediction can answer "error" or "type error" instead of a value (exercises.ts,
+ * OUTCOMES). The same in every language: "error" is the case raising, which each
+ * harness reports alike; "type error" only TypeScript's compiler gives.
+ */
+describe("predicting an outcome", () => {
+  const raises: Array<[Exercise["lang"], string, string]> = [
+    ["ruby", "def f = raise('no')", "f"],
+    ["python", "def f():\n    raise ValueError('no')", "f()"],
+    ["javascript", "const f = () => null.x;", "f()"],
+    ["typescript", "const f = (): number => JSON.parse('x');", "f()"],
+    ["postgres", "CREATE TABLE t (n int);", "SELECT 1 / 0"],
+    ["html", "<p>hi</p>", "document.querySelector('nope').x"],
+  ];
+  it.each(raises)("%s: error passes on a case that raises, and the error shows once it has", async (lang, source, expr) => {
+    const ex: Exercise = { ...base, kind: "predict", lang, source, cases: [{ expr, goal: "error" }] };
+    const pass = await runExercise(ex, ["Error "]);
+    expect(pass.status).toBe("pass");
+    expect(pass.cases[0].error).not.toBeNull();
+    const wrong = await runExercise(ex, ["1"]);
+    expect(wrong.status).toBe("wrong");
+    expect(wrong.cases[0]).toMatchObject({ actual: null, error: null, goal: "1" });
+    expect((await runExercise(ex, ["type error"])).status).toBe("wrong");
+    expect((await checkExercise(ex)).problems).toEqual([]);
+  }, 20_000);
+
+  it.each(raises)("%s: error is wrong on a case that gives a value", async (lang, source) => {
+    const expr = lang === "postgres" ? "SELECT 1" : "1";
+    const ex: Exercise = { ...base, kind: "predict", lang, source, cases: [{ expr, goal: lang === "postgres" ? "[[1]]" : "1" }] };
+    const res = await runExercise(ex, ["error"]);
+    expect(res.status).toBe("wrong");
+    expect(res.cases[0]).toMatchObject({ actual: null, goal: "error" });
+  }, 20_000);
+
+  const ts = (source: string, cases: Exercise["cases"]): Exercise => ({ ...base, kind: "predict", lang: "typescript", source, cases });
+
+  it("type error passes on a refused source, for every case, and its message shows once it has", async () => {
+    const ex = ts("const n: number = 'x';", [{ expr: "n", goal: "type error" }]);
+    const wrong = await runExercise(ex, ["'x'"]);
+    expect(wrong).toMatchObject({ status: "wrong", error: null });
+    expect(wrong.cases[0]).toMatchObject({ actual: null, error: null, goal: "'x'" });
+    expect((await runExercise(ex, ["error"])).status).toBe("wrong");
+    const pass = await runExercise(ex, ["Type  Error"]);
+    expect(pass).toMatchObject({ status: "pass", error: null, rating: 3 });
+    expect(pass.cases[0].error).toMatch(/main\.ts:1: error TS2322/);
+    expect((await checkExercise(ex)).problems).toEqual([]);
+  }, 20_000);
+
+  it("tells a value, a raise and a refused case apart on one card", async () => {
+    const ex = ts("const at = (xs: number[], i: number) => xs[i].toFixed(0);", [
+      { expr: "at([1.4], 0)", goal: "'1'" },
+      { expr: "at([], 0)", goal: "error" },
+      { expr: "at(['1'], 0)", goal: "type error" },
+    ]);
+    expect((await checkExercise(ex)).problems).toEqual([]);
+    expect((await runExercise(ex, ["'1'", "error", "type error"])).status).toBe("pass");
+    const mixed = await runExercise(ex, ["'1'", "type error", "error"]);
+    expect(mixed.status).toBe("wrong");
+    expect(mixed.cases.map((c) => c.pass)).toEqual([true, false, false]);
+    expect(mixed.cases.every((c) => c.error == null && c.actual == null)).toBe(true);
+    const reveal = await revealExercise(ex);
+    expect(reveal.answers).toEqual(["'1'", "error", "type error"]);
+    expect(reveal.result.status).toBe("pass");
+  }, 20_000);
+
+  it("TypeError is JavaScript's runtime class, not the answer type error", async () => {
+    const ex = ts("", [{ expr: "(null as any).x", goal: "error" }]);
+    expect((await runExercise(ex, ["TypeError"])).status).not.toBe("pass");
+    expect((await runExercise(ex, ["error"])).status).toBe("pass");
+  }, 20_000);
+
+  it("an empty throw is still a raise", async () => {
+    const ex: Exercise = { ...base, kind: "predict", lang: "javascript", source: "", cases: [{ expr: "(() => { throw ''; })()", goal: "error" }] };
+    expect((await checkExercise(ex)).problems).toEqual([]);
+  }, 20_000);
+
+  it("a comparison that raises is not the case raising", async () => {
+    const source = "class Odd:\n    def __eq__(self, other):\n        raise ValueError('no')";
+    const ex: Exercise = { ...base, kind: "predict", lang: "python", source, cases: [{ expr: "Odd()", goal: "error" }] };
+    expect((await runExercise(ex, ["error"])).status).toBe("wrong");
+    const typo = await runExercise(ex, ["1"]);
+    expect(typo.status).toBe("error");
+    expect(typo.cases[0].error).toMatch(/ValueError/);
+  }, 20_000);
+
+  it("html: a value the page can't hand out is no raise", async () => {
+    const ex: Exercise = { ...base, kind: "predict", lang: "html", source: "<p>hi</p>", cases: [{ expr: "new Map()", goal: "error" }] };
+    const res = await runExercise(ex, ["error"]);
+    expect(res.status).toBe("error");
+    expect(res.cases[0].error).toMatch(/can't be compared/);
+    expect((await checkExercise(ex)).ok).toBe(false);
+  }, 20_000);
+
+  it("a fill card's goals stay values: a variable named error is just that", async () => {
+    const ex: Exercise = { ...base, kind: "fill", lang: "javascript", source: "const error = {{c1::3}};", cases: [{ expr: "error", goal: "error" }] };
+    expect((await runExercise(ex, ["4"])).status).toBe("pass");
+  }, 20_000);
 });

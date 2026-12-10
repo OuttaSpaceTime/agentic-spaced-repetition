@@ -1,3 +1,4 @@
+import { MIN_NEW_PER_SESSION, WARN_FLASHCARDS } from "../deck/index.js";
 import type { LoadMeasurement } from "./measure.js";
 
 /**
@@ -73,9 +74,9 @@ export type LoadVerdict = "raise" | "hold" | "ease";
 
 export interface LoadAdvice {
   verdict: LoadVerdict;
-  /** One sentence, shown as it is. */
+  /** What to do, one plain sentence, shown as it is. */
   headline: string;
-  /** What decided it, or what stands in the way, one clause each. */
+  /** Why, or what stands in the way, one plain sentence each, shown as they are. */
   reasons: string[];
   /** The limit to set in Anki, or null to keep it. */
   suggestNewPerDay: number | null;
@@ -105,54 +106,60 @@ const r1 = (n: number): number => Math.round(n * 10) / 10;
  */
 export function adviseLoad(input: AdviceInput, rules: AdviceRules = DEFAULT_ADVICE_RULES): LoadAdvice {
   const { measured, current, higher, lower } = input;
-  const target = rules.targetReviewsPerDay;
+  const goal = rules.targetReviewsPerDay;
   const now = current.newPerDay;
-  const settles = `New cards/day ${now} settles at about ${r0(current.settlesAt)} reviews a day`;
+  const day = (n: number): string => `${n} ${n === 1 ? "day" : "days"}`;
   const settling = input.settledDays != null && input.settledDays < rules.settleDays;
-  const settlingReason = `the limit changed ${input.settledDays} days ago: its load shows over ${rules.settleDays} days`;
+  const settlingReason = `You changed it ${day(input.settledDays ?? 0)} ago, and a change takes about ${rules.settleDays} days to show in the load.`;
   const warnings: string[] = [];
   if (current.heldBackPerDay >= 1) {
-    warnings.push(`the review limit (${input.reviewsPerDay} a day) leaves about ${r0(current.heldBackPerDay)} due reviews a day for later`);
+    warnings.push(`Anki's review limit (${input.reviewsPerDay} a day) pushes about ${r0(current.heldBackPerDay)} due reviews a day to later.`);
   }
 
-  if (current.settlesAt > target * rules.easeTolerance) {
-    const reasons = [`${settles}, past your ${target}`];
-    if (settling) return { verdict: "hold", headline: `Hold: ${settles}.`, reasons: [...reasons, settlingReason, ...warnings], suggestNewPerDay: null };
+  if (current.settlesAt > goal * rules.easeTolerance) {
+    const reasons = [`With ${now} new cards a day the load settles at about ${r0(current.settlesAt)} reviews a day, well over your goal of ${goal}.`];
+    if (settling) return { verdict: "hold", headline: `Keep New cards/day at ${now} for now.`, reasons: [...reasons, settlingReason, ...warnings], suggestNewPerDay: null };
     if (lower != null && lower.settlesAt < current.settlesAt) {
-      reasons.push(`${lower.newPerDay} a day would settle at about ${r0(lower.settlesAt)}`);
-      return { verdict: "ease", headline: `Ease off: set New cards/day in Anki from ${now} to ${lower.newPerDay}.`, reasons: [...reasons, ...warnings], suggestNewPerDay: lower.newPerDay };
+      reasons.push(`With ${lower.newPerDay} it would settle at about ${r0(lower.settlesAt)}.`);
+      return { verdict: "ease", headline: `Lower New cards/day in Anki from ${now} to ${lower.newPerDay}.`, reasons: [...reasons, ...warnings], suggestNewPerDay: lower.newPerDay };
     }
-    return { verdict: "ease", headline: "Ease off: add no new cards until the load comes down.", reasons: [...reasons, ...warnings], suggestNewPerDay: null };
+    return { verdict: "ease", headline: "Pause new cards until the load comes down.", reasons: [...reasons, ...warnings], suggestNewPerDay: null };
   }
 
   const blockers: string[] = [];
   if (higher == null) {
-    blockers.push(settles);
-  } else if (higher.settlesAt > target * rules.raiseTolerance - rules.raiseMargin) {
-    blockers.push(`${higher.newPerDay} a day would settle at about ${r0(higher.settlesAt)}, past your ${target}`);
+    blockers.push(`With ${now} new cards a day the load settles at about ${r0(current.settlesAt)} reviews a day.`);
+  } else if (higher.settlesAt > goal * rules.raiseTolerance - rules.raiseMargin) {
+    blockers.push(`With ${higher.newPerDay} a day it would settle at about ${r0(higher.settlesAt)} reviews a day, over your goal of ${goal}.`);
   } else if (higher.intakePerDay - current.intakePerDay < rules.minIntakeGain) {
-    blockers.push(`the backlog cap, not the limit, decides intake: ${higher.newPerDay} a day adds only ${r1(higher.intakePerDay - current.intakePerDay)} new cards a day`);
+    // A gain under 0.05 (forecast noise can make it a hair below 0) reads as none.
+    const gain = r1(Math.max(0, higher.intakePerDay - current.intakePerDay));
+    const adds = gain === 0 ? "adds no more cards" : `adds just ${gain} cards a day`;
+    blockers.push(
+      `Raising it would barely help: once ${WARN_FLASHCARDS} reviews are due, a session takes only ${MIN_NEW_PER_SESSION} new cards, so ${higher.newPerDay} a day ${adds}.`,
+    );
   }
   const minDays = Math.ceil(rules.minStudyShare * measured.plannedDays);
   if (measured.plannedDaysStudied < minDays) {
-    blockers.push(`studied ${measured.plannedDaysStudied} of the last ${measured.plannedDays} study days: raise once it is ${minDays}`);
+    blockers.push(`You studied on ${measured.plannedDaysStudied} of the last ${measured.plannedDays} study days; raising waits until it is ${minDays}.`);
   }
   if (settling) blockers.push(settlingReason);
   const runwayWeeks = current.intakePerDay > 0 ? measured.unseenCards / current.intakePerDay / 7 : Infinity;
   if (runwayWeeks < rules.minRunwayWeeks) {
     const days = Math.max(0, Math.floor(runwayWeeks * 7));
-    const lasts = days < 14 ? `${days} ${days === 1 ? "day" : "days"}` : `${Math.floor(runwayWeeks)} weeks`;
-    const pool = measured.unseenCards === 1 ? "1 unseen card lasts" : `${measured.unseenCards} unseen cards last`;
-    blockers.push(`${pool} about ${lasts}: write more first`);
+    const weeks = Math.floor(runwayWeeks);
+    const worth = days < 14 ? (days === 1 ? "1 day's" : `${days} days'`) : `${weeks} weeks'`;
+    const left = measured.unseenCards === 1 ? "Only 1 new card is left" : `Only ${measured.unseenCards} new cards are left`;
+    blockers.push(`${left}, about ${worth} worth: write more cards first.`);
   }
 
   if (blockers.length === 0 && higher != null) {
     return {
       verdict: "raise",
-      headline: `Room to learn more: set New cards/day in Anki from ${now} to ${higher.newPerDay}.`,
-      reasons: [`${higher.newPerDay} a day would settle at about ${r0(higher.settlesAt)} reviews a day, near your ${target}`, ...warnings],
+      headline: `Room for more: raise New cards/day in Anki from ${now} to ${higher.newPerDay}.`,
+      reasons: [`With ${higher.newPerDay} a day the load would settle at about ${r0(higher.settlesAt)} reviews a day, near your goal of ${goal}.`, ...warnings],
       suggestNewPerDay: higher.newPerDay,
     };
   }
-  return { verdict: "hold", headline: `Hold: ${settles}.`, reasons: [...blockers, ...warnings], suggestNewPerDay: null };
+  return { verdict: "hold", headline: `Keep New cards/day at ${now}.`, reasons: [...blockers, ...warnings], suggestNewPerDay: null };
 }

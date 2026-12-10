@@ -45,14 +45,15 @@ describe("adviseLoad", () => {
     const a = adviseLoad(input());
     expect(a.verdict).toBe("raise");
     expect(a.suggestNewPerDay).toBe(6);
-    expect(a.headline).toContain("from 5 to 6");
+    expect(a.headline).toBe("Room for more: raise New cards/day in Anki from 5 to 6.");
   });
 
   it("holds when one more would pass the target", () => {
     const a = adviseLoad(input({ current: f(5, 30), higher: f(6, 36) }));
     expect(a.verdict).toBe("hold");
     expect(a.suggestNewPerDay).toBeNull();
-    expect(a.reasons.join(" ")).toContain("6 a day would settle at about 36");
+    expect(a.headline).toBe("Keep New cards/day at 5.");
+    expect(a.reasons).toEqual(["With 6 a day it would settle at about 36 reviews a day, over your goal of 30."]);
   });
 
   it("keeps a margin at the edge, so the advice does not flip day to day", () => {
@@ -64,13 +65,23 @@ describe("adviseLoad", () => {
   it("holds when the backlog cap, not the limit, decides intake", () => {
     const a = adviseLoad(input({ current: f(5, 24, 2.9), higher: f(6, 25, 3.1) }));
     expect(a.verdict).toBe("hold");
-    expect(a.reasons.join(" ")).toContain("the backlog cap, not the limit, decides intake");
+    expect(a.reasons[0]).toBe("Raising it would barely help: once 20 reviews are due, a session takes only 3 new cards, so 6 a day adds just 0.2 cards a day.");
+  });
+
+  it("says a gain lost in the noise as none", () => {
+    const a = adviseLoad(input({ current: f(5, 24, 2.9), higher: f(6, 25, 2.85) }));
+    expect(a.reasons[0]).toBe("Raising it would barely help: once 20 reviews are due, a session takes only 3 new cards, so 6 a day adds no more cards.");
+  });
+
+  it("says one day's worth in the singular", () => {
+    const a = adviseLoad(input({ measured: { ...measured, unseenCards: 1 }, current: f(5, 24, 1) }));
+    expect(a.reasons.join(" ")).toContain("Only 1 new card is left, about 1 day's worth: write more cards first.");
   });
 
   it("holds while studying too few days, and says so", () => {
     const a = adviseLoad(input({ measured: { ...measured, plannedDaysStudied: 17 } }));
     expect(a.verdict).toBe("hold");
-    expect(a.reasons.join(" ")).toContain("studied 17 of the last 22 study days: raise once it is 19");
+    expect(a.reasons.join(" ")).toContain("You studied on 17 of the last 22 study days; raising waits until it is 19.");
   });
 
   it("counts the habit over study days, so rest days never stand in the way", () => {
@@ -82,7 +93,7 @@ describe("adviseLoad", () => {
   it("holds while a change of the limit is still settling", () => {
     const a = adviseLoad(input({ settledDays: 10 }));
     expect(a.verdict).toBe("hold");
-    expect(a.reasons.join(" ")).toContain("changed 10 days ago");
+    expect(a.reasons.join(" ")).toContain("You changed it 10 days ago, and a change takes about 42 days to show in the load.");
     expect(adviseLoad(input({ settledDays: DEFAULT_ADVICE_RULES.settleDays })).verdict).toBe("raise");
   });
 
@@ -90,19 +101,20 @@ describe("adviseLoad", () => {
     const a = adviseLoad(input({ measured: { ...measured, unseenCards: 9 } }));
     expect(a.verdict).toBe("hold");
     // 9 cards at 3 a day: 3 days, said in days rather than "0 weeks".
-    expect(a.reasons.join(" ")).toContain("9 unseen cards last about 3 days: write more first");
+    expect(a.reasons.join(" ")).toContain("Only 9 new cards are left, about 3 days' worth: write more cards first.");
   });
 
   it("eases off when the current limit settles well past the target", () => {
     const a = adviseLoad(input({ current: f(5, 40), lower: f(4, 34), higher: f(6, 46) }));
     expect(a.verdict).toBe("ease");
     expect(a.suggestNewPerDay).toBe(4);
+    expect(a.headline).toBe("Lower New cards/day in Anki from 5 to 4.");
   });
 
   it("does not ease again while the last change is settling, so it never ratchets", () => {
     const a = adviseLoad(input({ current: f(4, 40), lower: f(3, 34), higher: f(5, 46), settledDays: 1 }));
     expect(a.verdict).toBe("hold");
-    expect(a.reasons.join(" ")).toContain("changed 1 days ago");
+    expect(a.reasons.join(" ")).toContain("You changed it 1 day ago");
   });
 
   it("eases without a number when one fewer would not lower the load", () => {
@@ -113,7 +125,7 @@ describe("adviseLoad", () => {
 
   it("says when the review limit holds reviews back", () => {
     const a = adviseLoad(input({ current: { ...f(5, 24), heldBackPerDay: 12 }, reviewsPerDay: 20 }));
-    expect(a.reasons.join(" ")).toContain("the review limit (20 a day) leaves about 12 due reviews a day for later");
+    expect(a.reasons.join(" ")).toContain("Anki's review limit (20 a day) pushes about 12 due reviews a day to later.");
   });
 
   it("takes its target from the rules", () => {

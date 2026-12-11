@@ -11,6 +11,7 @@
 - `srs demo` adds a small Demo deck: two plain cards, two code cards.
 - `@huggingface/transformers` is an optional dependency: duplicate detection by meaning is skipped
   where it can't install, and word overlap still runs.
+- Fixed: Postgres code cards crashed on Node 22 and 24.
 
 ## 0.1.0
 

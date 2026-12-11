@@ -831,6 +831,10 @@ function makeRunner(lang: Lang): Runner {
         binds: (bin) => [...prefixBinds(bin), "--ro-bind", dir, dir],
         prepare: postgresSnapshot,
         args: [...NODE_ARGS, "/exercise/harness.mjs", "/exercise/input.json"],
+        // Capped on data, not address space: before Node 26 a WASM memory reserves
+        // many gigabytes it never touches, and Postgres aborted (exit 134) under
+        // 2 GB of address space. Node 26 needs more than 1 GB of data to start it.
+        limits: { memory: `--data=${2 * 1024 * 1024 * 1024}` },
         timeoutMs: 10_000,
         comment: "--",
         nothing: "NULL",

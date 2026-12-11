@@ -315,7 +315,8 @@ describe("postgres, further", () => {
     expect(res.report?.cases[0].pass).toBe(true);
   }, 15_000);
 
-  it("starts from a ready-made empty database: a run is well under a fresh PGlite's 1.6 s", async () => {
+  // A speed claim about a real machine: a shared CI runner takes several times as long.
+  it.skipIf(process.env.CI != null)("starts from a ready-made empty database: a run is well under a fresh PGlite's 1.6 s", async () => {
     await runSandboxed({ lang: "postgres", source: "", cases: [] }); // makes the snapshot, if it isn't there
     const res = await runSandboxed({ lang: "postgres", source: "", cases: [{ expr: "SELECT 1", goal: "[[1]]" }] });
     expect(res.report?.cases[0].pass).toBe(true);

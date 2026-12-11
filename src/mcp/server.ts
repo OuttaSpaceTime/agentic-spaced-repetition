@@ -65,6 +65,12 @@ const EXERCISE_SCHEMA = z.object({
       "What runs it. ruby, python, javascript: cases are expressions, compared as values. typescript: type-checked with tsc --strict first, then run; a type error in the source stops every case, one in a case's expr only that case. postgres: source is SQL that sets up an empty database, each case's expr is one query and its goal the rows, as an array of row arrays ([[1, \"ada\"]]); add ORDER BY when order matters. html: source is a page with its CSS in a <style>, rendered 400 by 240 pixels in Chromium; each case is JavaScript in the page, with box(selector) giving {x, y, width, height} in whole pixels and css(selector, property) the computed value."
     ),
   brief: z.string().describe("What to solve, one or two sentences of simple HTML. Must not give the answer away."),
+  setup: z
+    .string()
+    .optional()
+    .describe(
+      "Hidden code that runs before the source, in the same scope, and is never shown: plumbing only (a require, a connection, create_table, a model the card doesn't ask about). Anything the answer depends on, such as the rows a query reads or the scope it asks about, stays in the source. No blanks. Omit it when the source needs none."
+    ),
   source: z
     .string()
     .describe(

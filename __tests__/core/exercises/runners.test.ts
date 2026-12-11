@@ -59,6 +59,30 @@ describe("ruby", () => {
     const res = await runSandboxed({ lang: "ruby", source: 'require "active_support/all"', cases: [{ expr: "false.blank?", goal: "true" }] });
     expect(res.report).toMatchObject({ error: null, cases: [{ pass: true }] });
   });
+
+  // Scope and association cards need real ActiveRecord: the SQL it writes is the
+  // lesson. SQLite in memory, as the sandbox has no server and an empty /tmp.
+  it("has ActiveRecord on SQLite in memory, in the pinned Ruby", async () => {
+    const source = [
+      'require "active_record"',
+      'ActiveRecord::Base.establish_connection(adapter: "sqlite3", database: ":memory:")',
+      "ActiveRecord::Schema.verbose = false",
+      "ActiveRecord::Schema.define do",
+      "  create_table(:authors) { |t| t.boolean :active }",
+      "  create_table(:posts) { |t| t.references :author }",
+      "end",
+      "class Author < ActiveRecord::Base; has_many :posts; scope :active, -> { where(active: true) }; end",
+      "class Post < ActiveRecord::Base; belongs_to :author; end",
+      "a = Author.create!(active: true); Author.create!(active: false)",
+      "2.times { a.posts.create! }",
+    ].join("\n");
+    const res = await runSandboxed({
+      lang: "ruby",
+      source,
+      cases: [{ expr: "Author.joins(:posts).merge(Author.active).count", goal: "2" }],
+    });
+    expect(res.report).toMatchObject({ error: null, cases: [{ pass: true }] });
+  });
 });
 
 describe("python", () => {
@@ -543,5 +567,80 @@ describe("predicting an outcome", () => {
   it("a fill card's goals stay values: a variable named error is just that", async () => {
     const ex: Exercise = { ...base, kind: "fill", lang: "javascript", source: "const error = {{c1::3}};", cases: [{ expr: "error", goal: "error" }] };
     expect((await runExercise(ex, ["4"])).status).toBe("pass");
+  }, 20_000);
+});
+
+describe("a hidden setup", () => {
+  // What the setup defines, the source uses: one scope, the setup first.
+  const shared: Array<[Exercise["lang"], string, string, string, string]> = [
+    ["ruby", "def two = 2", "x = two + 1", "x", "3"],
+    ["python", "def two():\n    return 2", "x = two() + 1", "x", "3"],
+    ["javascript", "const two = () => 2;", "const x = two() + 1;", "x", "3"],
+    ["typescript", "const two = (): number => 2;", "const x: number = two() + 1;", "x", "3"],
+    ["postgres", "CREATE TABLE t (n int);", "INSERT INTO t VALUES (3);", "SELECT n FROM t", "[[3]]"],
+    ["html", "<style>p { width: 30px; }</style>", '<p id="p">hi</p>', "box('#p').width", "30"],
+  ];
+  it.each(shared)("%s: runs before the source, in the same scope", async (lang, setup, source, expr, goal) => {
+    const ex: Exercise = { ...base, kind: "predict", lang, setup, source, cases: [{ expr, goal }] };
+    expect((await runExercise(ex, [goal])).status).toBe("pass");
+    expect((await checkExercise(ex)).problems).toEqual([]);
+  }, 20_000);
+
+  // A broken setup is the card's mistake: said as the setup's, and never an answer.
+  const broken: Array<[Exercise["lang"], string]> = [
+    ["ruby", "raise 'broken'"],
+    ["python", "raise ValueError('broken')"],
+    ["javascript", "null.x;"],
+    ["typescript", "const n: number = 'x';"],
+    ["postgres", "CREATE TABLE;"],
+  ];
+  it.each(broken)("%s: an error in it is the setup's, and no prediction passes on it", async (lang, setup) => {
+    const expr = lang === "postgres" ? "SELECT 1" : "1";
+    const ex: Exercise = { ...base, kind: "predict", lang, setup, source: "", cases: [{ expr, goal: "error" }] };
+    const res = await runExercise(ex, ["error"]);
+    expect(res.status).toBe("error");
+    expect(res.error).toMatch(/^setup: /);
+    if (lang === "typescript") expect((await runExercise(ex, ["type error"])).status).toBe("error");
+    expect((await checkExercise(ex)).ok).toBe(false);
+  }, 20_000);
+
+  it("typescript: a source's type error keeps its own line number past the setup", async () => {
+    const ex: Exercise = { ...base, kind: "predict", lang: "typescript", setup: "const a = 1;\nconst b = 2;", source: "let n: number = 'x';", cases: [{ expr: "n", goal: "type error" }] };
+    const res = await runExercise(ex, ["type error"]);
+    expect(res.status).toBe("pass");
+    expect(res.cases[0].error).toMatch(/main\.ts:1: /);
+  }, 20_000);
+
+  it("typescript: an error with no line is the source's, not the setup's", async () => {
+    // TS2318 has no place: "using" needs a type this lib doesn't have.
+    const ex: Exercise = { ...base, kind: "predict", lang: "typescript", setup: "const a = 1;", source: "{ using x = { [Symbol.dispose]() {} }; }", cases: [{ expr: "1", goal: "type error" }] };
+    const res = await runExercise(ex, ["type error"]);
+    expect(res.status).toBe("pass");
+    expect(res.cases[0].error).toMatch(/main\.ts:1: error TS2318/);
+  }, 20_000);
+
+  it("a fill card's empty blank still fails with the setup in place", async () => {
+    const ex: Exercise = { ...base, kind: "fill", lang: "ruby", setup: "LIST = [1, 2, 3]", source: "def big = LIST.{{c1::select}} { |n| n > 1 }", cases: [{ expr: "big", goal: "[2, 3]" }] };
+    expect((await checkExercise(ex)).problems).toEqual([]);
+    expect((await runExercise(ex, ["reject"])).status).toBe("wrong");
+  }, 20_000);
+
+  // What it is for: the plumbing hidden, the rows a card reads in plain sight.
+  it("hides an ActiveRecord card's plumbing", async () => {
+    const setup = [
+      'require "active_record"',
+      'ActiveRecord::Base.establish_connection(adapter: "sqlite3", database: ":memory:")',
+      "db = ActiveRecord::Base.connection",
+      "db.create_table(:authors) { |t| t.string :name }",
+      "db.create_table(:posts) { |t| t.references :author }",
+      "class Post < ActiveRecord::Base; end",
+    ].join("\n");
+    const source = [
+      "class Author < ActiveRecord::Base; has_many :posts; end",
+      "ada, bob = %w[ada bob].map { |name| Author.create!(name: name) }",
+      "2.times { Post.create!(author_id: ada.id) }",
+    ].join("\n");
+    const ex: Exercise = { ...base, kind: "predict", lang: "ruby", setup, source, cases: [{ expr: "Author.joins(:posts).pluck(:name)", goal: '["ada", "ada"]' }] };
+    expect((await checkExercise(ex)).problems).toEqual([]);
   }, 20_000);
 });

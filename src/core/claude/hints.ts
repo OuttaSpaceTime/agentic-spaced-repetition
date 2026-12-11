@@ -52,7 +52,7 @@ export const HINT_SCHEMA = {
 
 const HINT_SYSTEM_PROMPT = `You give one hint on a code exercise a software developer is stuck on, in a spaced-repetition study app.
 
-You get the exercise with its solution, what the developer typed, and what running it gave. In the source, each blank is written {{c1::solution}}; the developer sees only the code around it. A "predict" exercise asks the developer to type what each case's expr evaluates to: its goals are the answers. A goal can be "error" (the case raises) or "type error" (TypeScript's compiler refuses the code) instead of a value; that word is the answer too, so never say whether the code raises or compiles. A "fill" or "compose" exercise asks them to fill the blanks so every expr equals its goal.
+You get the exercise with its solution, what the developer typed, and what running it gave. In the source, each blank is written {{c1::solution}}; the developer sees only the code around it. A <setup> section, when there is one, ran before the source but is hidden from the developer: plumbing such as a database connection and tables. Don't point them to it; what they need is in the source. A "predict" exercise asks the developer to type what each case's expr evaluates to: its goals are the answers. A goal can be "error" (the case raises) or "type error" (TypeScript's compiler refuses the code) instead of a value; that word is the answer too, so never say whether the code raises or compiles. A "fill" or "compose" exercise asks them to fill the blanks so every expr equals its goal.
 
 The hint must help the developer recall or work out the answer themselves:
 - Never give the solution away. Do not write any code from a blank's solution, not even a method or keyword name that is the answer, and never a value a prediction asks for. Describe instead: what the missing piece has to do, the concept it rests on, where in the code to look.
@@ -83,6 +83,8 @@ export function buildHintPrompt(input: HintInput): string {
   const parts = [
     `<exercise kind="${ex.kind}" lang="${ex.lang}">`,
     `<brief>${ex.brief}</brief>`,
+    // Hidden from the developer: a hint may lean on what it sets up, never quote it.
+    ...(ex.setup ? ["<setup hidden_from_developer=\"true\">", ex.setup, "</setup>"] : []),
     "<source>",
     ex.source,
     "</source>",

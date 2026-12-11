@@ -79,6 +79,16 @@ export interface Exercise {
   lang: Lang;
   /** What to solve: one or two sentences, simple HTML. */
   brief: string;
+  /**
+   * Code that runs before the source, in the same scope, and is never shown: not in
+   * the app, not on Anki's sides. After Execute Program's hidden setup. A Rails card
+   * needs a connection, its tables and the models it doesn't ask about, and on screen
+   * that plumbing pushed what the card is about, the rows to predict from, off the
+   * page (the developer asked for it hidden on 2026-12-10). The rule that keeps it
+   * honest is the study repo's code-cards.md: plumbing only, never something the
+   * answer depends on that the source doesn't show. Absent or "" on most cards.
+   */
+  setup?: string;
   /** The code. fill and compose mark their blanks `{{c1::solution}}`. */
   source: string;
   cases: ExerciseCase[];
@@ -181,6 +191,8 @@ export function validateExercise(ex: Exercise): string[] {
   } catch (e) {
     problems.push((e as Error).message);
   }
+  // Blanks are typed into what is shown; one in the hidden setup could never be seen.
+  if (ex.setup != null && CLOZE_MARKUP.test(ex.setup)) problems.push("setup: no blanks or cloze markup in the hidden setup");
   if (ex.cases.some((c) => CLOZE_MARKUP.test(c.expr) || CLOZE_MARKUP.test(c.goal))) {
     problems.push("cases: no cloze markup in an expr or a goal");
   }
@@ -290,8 +302,9 @@ function fromSandbox(run: SandboxResult, cases: ExerciseCaseResult[], error: str
   };
 }
 
-async function runCases(lang: Lang, source: string, cases: ExerciseCase[], signal?: AbortSignal): Promise<ExerciseResult> {
-  const run = await runSandboxed({ lang, source, cases }, signal);
+async function runCases(ex: Exercise, source: string, signal?: AbortSignal): Promise<ExerciseResult> {
+  const cases = ex.cases;
+  const run = await runSandboxed({ lang: ex.lang, setup: ex.setup, source, cases }, signal);
   const reported = run.report;
   const results: ExerciseCaseResult[] = (reported?.cases ?? []).map((c, i) => ({
     expr: cases[i].expr,
@@ -312,7 +325,7 @@ async function runCases(lang: Lang, source: string, cases: ExerciseCase[], signa
 async function runPrediction(ex: Exercise, answers: string[], signal?: AbortSignal): Promise<ExerciseResult> {
   const named = answers.map(outcomeNamed);
   const sent = ex.cases.map((c, i) => ({ expr: c.expr, goal: named[i] == null ? answers[i] : null }));
-  const run = await runSandboxed({ lang: ex.lang, source: ex.source, cases: sent }, signal);
+  const run = await runSandboxed({ lang: ex.lang, setup: ex.setup, source: ex.source, cases: sent }, signal);
   const report = run.report;
   const refused = report?.error != null && report.typeError === true;
   if (run.status !== "ran" || report == null || (report.error != null && !refused)) {
@@ -383,7 +396,7 @@ export async function runExercise(
   const result =
     ex.kind === "predict"
       ? hideUnlessPassed(await runPrediction(ex, given, signal))
-      : await runCases(ex.lang, filled(ex.source, given), ex.cases, signal);
+      : await runCases(ex, filled(ex.source, given), signal);
   return result.status === "pass"
     ? { ...result, explain: ex.explain, rating: hinted ? HINTED_PASS_RATING : PASS_RATING }
     : result;
@@ -393,7 +406,7 @@ export async function runExercise(
 export async function revealExercise(ex: Exercise): Promise<ExerciseReveal> {
   const answers = ex.kind === "predict" ? ex.cases.map((c) => c.goal) : blanksOf(ex.source);
   const result =
-    ex.kind === "predict" ? await runPrediction(ex, answers) : await runCases(ex.lang, filled(ex.source, answers), ex.cases);
+    ex.kind === "predict" ? await runPrediction(ex, answers) : await runCases(ex, filled(ex.source, answers));
   return { result: { ...result, rating: null }, explain: ex.explain, answers, rating: GIVE_UP_RATING };
 }
 
@@ -460,7 +473,7 @@ export async function checkExercise(ex: Exercise): Promise<ExerciseCheck> {
     }
     if (ex.kind !== "predict") {
       const nothing = runnerFor(ex.lang).nothing;
-      const empty = await runCases(ex.lang, filled(ex.source, blanksOf(ex.source).map(() => nothing)), ex.cases);
+      const empty = await runCases(ex, filled(ex.source, blanksOf(ex.source).map(() => nothing)));
       if (empty.status === "pass") problems.push(`it passes with every blank empty${nothing === "" ? "" : ` (${nothing})`}, so it asks nothing`);
     }
   }

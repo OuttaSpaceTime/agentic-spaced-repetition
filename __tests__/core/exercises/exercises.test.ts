@@ -135,11 +135,25 @@ describe("the card's sides", () => {
     expect(view.answers).toBe(1);
     expect(exerciseView(compose).parts[1]).toEqual({ blank: 0, multiline: true });
   });
+
+  it("never shows the hidden setup, on either side or in the view", () => {
+    const setup = "HIDDEN_PLUMBING = 1";
+    for (const ex of [predict, fill, compose]) {
+      const { front, back } = exerciseSides({ ...ex, setup });
+      expect(front + back).not.toContain("HIDDEN_PLUMBING");
+      expect(JSON.stringify(exerciseView({ ...ex, setup }))).not.toContain("HIDDEN_PLUMBING");
+    }
+  });
 });
 
 describe("validating", () => {
   it("passes a good one of each kind", () => {
     for (const ex of [predict, fill, compose]) expect(validateExercise(ex)).toEqual([]);
+  });
+
+  it("refuses a blank in the hidden setup, which nobody could see to fill", () => {
+    expect(validateExercise({ ...fill, setup: "x = {{c1::1}}" }).join()).toMatch(/setup: no blanks/);
+    expect(validateExercise({ ...fill, setup: "x = 1" })).toEqual([]);
   });
 
   it("refuses a predicted type error outside TypeScript, and knows the outcome words", () => {

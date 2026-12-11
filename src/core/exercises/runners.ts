@@ -12,7 +12,8 @@ import { ROOT } from "../../root.js";
  * harness that evaluates the source and each case, and a few words of the card's
  * own text. The sandbox around them (exercises/sandbox.ts) is the same for all.
  *
- * Every harness does the same: evaluate the source, then each case's expression
+ * Every harness does the same: evaluate the setup (hidden code that runs first, in
+ * the same scope; an error there is the card's, said as `setup: ...`), then the source, then each case's expression
  * and goal, compare them as values the language's own way, and write
  * `{error, cases: [{pass, actual, goal, error}]}` to fd 3. A syntax or type error
  * in the source is `error`, which stops before any case. A case's `actual` is null
@@ -145,7 +146,7 @@ require "json"
 
 Module.new do
   def self.describe(e)
-    frames = e.backtrace.to_a.select { |line| line.match?(/\A(main\.rb|case \d+|goal \d+)/) }
+    frames = e.backtrace.to_a.select { |line| line.match?(/\A(setup\.rb|main\.rb|case \d+|goal \d+)/) }
     ([e.detailed_message(highlight: false)] + frames.map { |line| "\tfrom #{line}" }).join("\n").scrub
   end
 
@@ -178,6 +179,10 @@ Module.new do
   end
 
   def self.run(input)
+    unless input["setup"].to_s.empty?
+      _, error = attempt(input["setup"], "setup.rb")
+      return { error: "setup: #{error}", cases: [] } if error
+    end
     _, error = attempt(input["source"], "main.rb")
     return { error: error, cases: [] } if error
     { error: nil, cases: input["cases"].each_with_index.map { |item, i| judge(item, i) } }
@@ -205,7 +210,7 @@ import json, os, re, sys, traceback
 def describe(e):
     if isinstance(e, SyntaxError):
         return f"SyntaxError: {e.msg}\n\tfrom {e.filename}:{e.lineno}"
-    mine = re.compile(r"(main\.py|case \d+|goal \d+)\Z")
+    mine = re.compile(r"(setup\.py|main\.py|case \d+|goal \d+)\Z")
     frames = [f for f in traceback.extract_tb(e.__traceback__) if mine.match(f.filename)]
     head = f"{type(e).__name__}: {e}"
     return "\n".join([head] + [f"\tfrom {f.filename}:{f.lineno}:in {f.name}" for f in frames])
@@ -245,6 +250,9 @@ def judge(item, i, ns):
 
 def run(data):
     ns = {"__name__": "__main__"}
+    if data.get("setup"):
+        _, error = attempt(data["setup"], "setup.py", "exec", ns)
+        if error: return {"error": "setup: " + error, "cases": []}
     _, error = attempt(data["source"], "main.py", "exec", ns)
     if error: return {"error": error, "cases": []}
     return {"error": None, "cases": [judge(c, i, ns) for i, c in enumerate(data["cases"])]}
@@ -278,9 +286,9 @@ const fs = require("node:fs");
 // Never empty: \`throw ""\` is still a throw, and "" would read as none.
 function describe(e) {
   if (!(e instanceof Error)) return String(e) || "(threw " + util.inspect(e) + ")";
-  const mine = /(?:\(|at )(main\.js|case \d+|goal \d+):(\d+)/;
+  const mine = /(?:\(|at )(setup\.js|main\.js|case \d+|goal \d+):(\d+)/;
   const frames = String(e.stack).split("\n").map((l) => l.match(mine)).filter(Boolean);
-  const where = e.name === "SyntaxError" ? String(e.stack).split("\n")[0].match(/^(main\.js|case \d+|goal \d+):(\d+)/) : null;
+  const where = e.name === "SyntaxError" ? String(e.stack).split("\n")[0].match(/^(setup\.js|main\.js|case \d+|goal \d+):(\d+)/) : null;
   const lines = frames.map((m) => "\tfrom " + m[1] + ":" + m[2]);
   if (where) lines.unshift("\tfrom " + where[1] + ":" + where[2]);
   return [e.name + ": " + e.message, ...lines].join("\n");
@@ -321,9 +329,16 @@ async function judge(prepare, item, i) {
 }
 
 // refused: what TypeScript's compiler refused, null for JavaScript. In the source, it
-// stops everything; in a case's expression, only that case, which doesn't run.
+// stops everything; in a case's expression, only that case, which doesn't run. In the
+// setup it is the card's mistake, not an answer: no typeError, so a prediction of
+// "type error" can't pass on it.
 async function run(prepare, input, refused) {
+  if (refused?.setup) return { error: "setup: " + refused.setup, cases: [] };
   if (refused?.source) return { error: refused.source, typeError: true, cases: [] };
+  if (input.setup) {
+    const [, setupError] = await attempt(prepare, input.setup, "setup.js", false);
+    if (setupError != null) return { error: "setup: " + setupError, cases: [] };
+  }
   const [, error] = await attempt(prepare, input.source, "main.js", false);
   if (error != null) return { error, cases: [] };
   const cases = [];
@@ -383,11 +398,14 @@ function tsc(args) {
 
 async function typeErrors() {
   const caseLines = input.cases.map((c) => "void (" + c.expr + "\n);");
-  const text = input.source + "\n" + caseLines.join("\n") + "\n";
+  // The setup first, in the same file, so the source sees its types.
+  const setup = input.setup ? input.setup + "\n" : "";
+  const setupLines = input.setup ? input.setup.split("\n").length : 0;
+  const text = setup + input.source + "\n" + caseLines.join("\n") + "\n";
   fs.writeFileSync("/tmp/main.ts", text);
   fs.writeFileSync("/tmp/env.d.ts", "declare const console: { log(...a: unknown[]): void; error(...a: unknown[]): void; warn(...a: unknown[]): void };\n");
   const printed = await tsc(["--strict", "--noEmit", "--skipLibCheck", "--lib", "es2023", "--module", "es2015", "--moduleDetection", "force", "env.d.ts", "main.ts"]);
-  if (printed === "") return { source: null, cases: [] };
+  if (printed === "") return { setup: null, source: null, cases: [] };
   // One error each, the lines of a longer message with it. One without a place is the
   // code's too when it is about types (TS2318, for a "using" that this lib has no type
   // for) and stands at line 1; any other is the compiler's own, its options or its files.
@@ -395,19 +413,23 @@ async function typeErrors() {
   const own = errors.find((d) => /^error TS(?!2)/.test(d));
   if (own) throw new Error(own);
   const found = errors.map((d) => d.match(/^(?:main\.ts\((\d+),\d+\): )?(error [^]*)$/));
-  const sourceLines = input.source.split("\n").length;
+  const sourceLines = setupLines + input.source.split("\n").length;
+  const setupErrors = [];
   const source = [];
   const cases = input.cases.map(() => []);
   for (const d of found) {
-    const line = Number(d[1] ?? 1);
-    if (line <= sourceLines) { source.push("TypeScript main.ts:" + line + ": " + d[2]); continue; }
+    // One without a place stands at the source's first line, never the setup's: it is
+    // about types the code uses, and the setup only holds plumbing.
+    const line = d[1] == null ? setupLines + 1 : Number(d[1]);
+    if (line <= setupLines) { setupErrors.push("TypeScript setup.ts:" + line + ": " + d[2]); continue; }
+    if (line <= sourceLines) { source.push("TypeScript main.ts:" + (line - setupLines) + ": " + d[2]); continue; }
     // Past the source are the cases: line sourceLines + 1 is the first one.
     let n = 0, upTo = sourceLines;
     for (const c of input.cases) { upTo += c.expr.split("\n").length + 1; n++; if (line <= upTo) break; }
     cases[n - 1].push("TypeScript case " + n + ": " + d[2]);
   }
   const said = (list) => (list.length === 0 ? null : list.slice(0, 10).join("\n"));
-  return { source: said(source), cases: cases.map(said) };
+  return { setup: said(setupErrors), source: said(source), cases: cases.map(said) };
 }
 
 const snippet = (code, wrap) => (wrap ? "(" + code + "\n)" : code);
@@ -417,7 +439,7 @@ const snippet = (code, wrap) => (wrap ? "(" + code + "\n)" : code);
 // say, but a /tmp too full for a file leaves it empty, and an empty case is undefined.
 async function compiled() {
   const codes = input.cases.flatMap((c) => (c.goal == null ? [c.expr] : [c.expr, c.goal]));
-  const texts = [...new Set([input.source, ...codes.flatMap((code) => [snippet(code, true), code])])];
+  const texts = [...new Set([...(input.setup ? [input.setup] : []), input.source, ...codes.flatMap((code) => [snippet(code, true), code])])];
   fs.mkdirSync("/tmp/ts");
   texts.forEach((text, i) => fs.writeFileSync("/tmp/ts/" + i + ".ts", text));
   const printed = await tsc(["--noCheck", "--noLib", "--isolatedModules", "--module", "commonjs", "--outDir", "js", ...texts.map((_, i) => "ts/" + i + ".ts")]);
@@ -491,6 +513,10 @@ async function run() {
   // The snapshot is a database already made: the empty one's start-up (its initdb)
   // is most of a run, 1.6 s of 1.7, and loading it takes 0.4.
   const db = new PGlite(fs.existsSync("/snapshot.tar") ? { loadDataDir: new Blob([fs.readFileSync("/snapshot.tar")]) } : {});
+  if (input.setup) {
+    try { await db.exec(input.setup); }
+    catch (e) { return { error: "setup: " + message(e), cases: [] }; }
+  }
   try { await db.exec(input.source); }
   catch (e) { return { error: "main.sql: " + message(e), cases: [] }; }
   const cases = [];
@@ -660,8 +686,10 @@ async function main() {
   await send("Emulation.setDeviceMetricsOverride", { width: ${PAGE.width}, height: ${PAGE.height}, deviceScaleFactor: 2, mobile: false });
 
   // Standards mode, whatever the card left out: quirks mode is not what CSS is learned for.
-  const doctype = /^\s*<!doctype/i.test(input.source) ? "" : "<!doctype html>";
-  fs.writeFileSync("/tmp/page.html", String.fromCharCode(0xfeff) + doctype + input.source);
+  // The setup is the page's hidden start: a reset, a font, markup the card doesn't ask about.
+  const html = (input.setup ?? "") + input.source;
+  const doctype = /^\s*<!doctype/i.test(html) ? "" : "<!doctype html>";
+  fs.writeFileSync("/tmp/page.html", String.fromCharCode(0xfeff) + doctype + html);
   const loaded = new Promise((resolve) => listeners.set("Page.loadEventFired", resolve));
   await send("Page.navigate", { url: "file:///tmp/page.html" });
   await loaded;

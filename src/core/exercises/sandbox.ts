@@ -117,10 +117,11 @@ const UNAVAILABLE = (failure: string, started: number): SandboxResult => ({
 
 /**
  * `signal` stops the run early: its result is a timeout, which nobody is waiting for.
- * No `lang` is Ruby, which is what the first code cards were.
+ * No `lang` is Ruby, which is what the first code cards were. `setup` runs before the
+ * source, in the same scope, and is never shown (exercises.ts says why).
  */
 export async function runSandboxed(
-  input: { lang?: Lang; source: string; cases: unknown[] },
+  input: { lang?: Lang; setup?: string; source: string; cases: unknown[] },
   signal?: AbortSignal
 ): Promise<SandboxResult> {
   const started = Date.now();
@@ -131,7 +132,7 @@ export async function runSandboxed(
   const workDir = await mkdtemp(join(tmpdir(), "flashcard-exercise-"));
   try {
     await writeFile(join(workDir, runner.file), runner.harness);
-    await writeFile(join(workDir, "input.json"), JSON.stringify({ source: input.source, cases: input.cases }));
+    await writeFile(join(workDir, "input.json"), JSON.stringify({ setup: input.setup ?? "", source: input.source, cases: input.cases }));
     return await spawnBubblewrap(bubblewrapArgv(runner, bin, extra, workDir), runner.timeoutMs, started, signal);
   } finally {
     await rm(workDir, { recursive: true, force: true });

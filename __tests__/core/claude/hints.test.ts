@@ -73,6 +73,12 @@ describe("code card hints", () => {
     expect(buildHintPrompt(input())).not.toContain("<earlier_hints>");
   });
 
+  it("gives Claude the hidden setup, marked hidden, and only when there is one", () => {
+    const withSetup = input({ exercise: { ...input().exercise, setup: "LIST = [1, 2]" } });
+    expect(buildHintPrompt(withSetup)).toContain('<setup hidden_from_developer="true">\nLIST = [1, 2]\n</setup>');
+    expect(buildHintPrompt(input())).not.toContain("<setup");
+  });
+
   it("parses the hint and refuses an empty or broken one", () => {
     expect(parseHintMessage(reply({ hint: " Which method keeps the block's values? " }))).toEqual({
       hint: "Which method keeps the block's values?",

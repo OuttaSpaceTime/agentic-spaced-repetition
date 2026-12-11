@@ -20,7 +20,7 @@ npm run build                     # Compile to build/
 
 ## Database
 
-SQLite via Prisma. DB file at `prisma/master.db`, URL from the `DATABASE_URL` env var, else that default (`databaseUrl()` in `src/db/client.ts`, the one place it is resolved). A relative `file:` path resolves against the repo root, never the working directory, so a server started from elsewhere cannot create a stray empty database. `prisma` and `dotenv` are runtime dependencies: every start may run `prisma db push`, which loads `prisma.config.ts`.
+SQLite via Prisma. DB file at `prisma/master.db`, URL from the `DATABASE_URL` env var, else that default (`databaseUrl()` in `src/db/client.ts`, the one place it is resolved). A package installed from npm (its root inside a `node_modules`) defaults to `$XDG_DATA_HOME/agentic-spaced-repetition/deck.db` instead (`defaultDatabaseUrl`). A relative `file:` path resolves against the repo root, never the working directory, so a server started from elsewhere cannot create a stray empty database. `prisma` and `dotenv` are runtime dependencies: every start may run `prisma db push`, which loads `prisma.config.ts`.
 
 ```bash
 npx prisma generate               # Regenerate Prisma client (after schema changes)
@@ -33,7 +33,7 @@ Tests use isolated temp SQLite databases created per test suite in `__tests__/se
 ## Running
 
 ```bash
-npm run dev:cli -- <command>       # CLI (admin only): overview, load, easy-days, db:dump, db:restore
+npm run dev:cli -- <command>       # CLI (admin only): demo, overview, load, easy-days, db:dump, db:restore
 npm run dev:mcp                    # MCP server (stdio transport; see README for the Claude Code config)
 npm run dev:app                    # App server for the Omvida GUI (JSON lines over stdio)
 ```
@@ -67,6 +67,7 @@ src/core/
                forecast, advice, load-check              advice on New cards/day
   types.ts  version.ts                                   shared by all
 src/db/        client, prepare, schema-sync, dump...     the database file and its schema
+src/bin.ts     the installed command: picks mcp, app or the CLI, nothing else
 src/root.ts    the repo root, resolved once (never from a module's own location)
 ```
 
@@ -106,9 +107,11 @@ src/root.ts    the repo root, resolved once (never from a module's own location)
 - `db/dump.ts` — Portable SQL dump/restore behind `db:dump`/`db:restore`. A restore builds the database in `<db>.restoring` and renames it over the target only after the whole dump ran, so a broken dump with `--force` leaves the existing database untouched.
 - `days.ts`, `version.ts` (`PACKAGE_VERSION` from package.json, reported by the CLI and the MCP server), `types.ts` (shared types, `CARD_STATE_NAMES`, `parseTags()`/`serializeTags()`).
 
-**MCP server** exposes 32 tools. `src/mcp/server.ts` exports `createServer()` and starts only when run directly, exiting 1 when start-up fails. Tool arguments are validated by `McpServer` against each tool's Zod `inputSchema`; every tool error is a thrown error, which the SDK turns into an `isError` result. Its tests (`__tests__/mcp/server.test.ts`) drive the real tools through the SDK's `InMemoryTransport`. Card import and export (`.apkg`, `.txt`) no longer exist: cards reach Anki through the study repo's `anki-sync`, which writes this deck through `syncApply`.
+**MCP server** exposes 33 tools. `src/mcp/server.ts` exports `createServer()` and starts only when run directly, exiting 1 when start-up fails. Tool arguments are validated by `McpServer` against each tool's Zod `inputSchema`; every tool error is a thrown error, which the SDK turns into an `isError` result. Its tests (`__tests__/mcp/server.test.ts`) drive the real tools through the SDK's `InMemoryTransport`. Card import and export (`.apkg`, `.txt`) no longer exist: cards reach Anki through the study repo's `anki-sync`, which writes this deck through `syncApply`.
 
-**Skills** (in `~/.claude/skills/`):
+**Published** as the npm package `agentic-spaced-repetition` and, from this repo, as the Claude Code plugin `srs` (`.claude-plugin/`, whose MCP server is `npx -y agentic-spaced-repetition mcp`). Its skills are `skills/study` and `skills/add-cards`: portable versions of the developer's own, with no wiki, Anki sync or session log. A change to a tool they call is a change to them. `srs demo` (`core/deck/demo.ts`) seeds a four-card Demo deck.
+
+**The developer's own skills** (in the study repo's `.claude/skills/`):
 - `/study` — Interactive review sessions. Claude evaluates answers and rates them.
 - `/study-flashcard` — Create SRS flashcards directly: suggests a few ready fronts, the developer picks, they are created after semantic duplicate detection.
 

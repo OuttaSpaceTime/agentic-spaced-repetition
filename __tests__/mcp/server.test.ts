@@ -72,9 +72,25 @@ afterEach(async () => {
 });
 
 describe("MCP server", () => {
-  it("registers 32 tools", async () => {
+  it("registers 33 tools", async () => {
     const { tools } = await client.listTools();
-    expect(tools).toHaveLength(32);
+    expect(tools).toHaveLength(33);
+  });
+
+  it("create_deck makes a deck once and returns the same one by name after", async () => {
+    const made = await callJson<{ deck: { id: string; name: string }; created: boolean }>("create_deck", {
+      name: "Python",
+      description: "The language",
+    });
+    expect(made).toMatchObject({ deck: { name: "Python" }, created: true });
+    const again = await callJson<{ deck: { id: string }; created: boolean }>("create_deck", { name: "Python" });
+    expect(again).toEqual({ deck: expect.objectContaining({ id: made.deck.id }) as unknown, created: false });
+    const decks = await callJson<{ name: string }[]>("list_decks");
+    expect(decks.map((d) => d.name)).toContain("Python");
+  });
+
+  it("create_deck refuses an empty name", async () => {
+    expect((await call("create_deck", { name: "  " })).isError).toBe(true);
   });
 
   it("get_next_card spreads the queue position and a leech field, then blocks", async () => {

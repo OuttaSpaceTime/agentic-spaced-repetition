@@ -1,0 +1,14 @@
+{
+  "name": "agentic-spaced-repetition",
+  "description": "Spaced repetition for Claude Code: an FSRS flashcard deck over MCP, with study and card-writing skills.",
+  "owner": {
+    "name": "Felix Eschey"
+  },
+  "plugins": [
+    {
+      "name": "srs",
+      "source": "./",
+      "description": "Spaced repetition inside Claude Code: an FSRS deck over MCP, with /srs:study and /srs:add-cards."
+    }
+  ]
+}

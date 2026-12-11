@@ -12,3 +12,4 @@ export * from "./deck-service.js";
 export * from "./embeddings.js";
 export * from "./leeches.js";
 export * from "./pressure.js";
+export * from "./demo.js";

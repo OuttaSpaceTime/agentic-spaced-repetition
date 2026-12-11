@@ -23,7 +23,7 @@ export type DbCard = Card;
 export type DbCardNote = CardNote;
 
 /**
- * Opens the deck at DATABASE_URL (default prisma/master.db) for this process:
+ * Opens the deck at DATABASE_URL (default: databaseUrl() in db/client) for this process:
  * creates the client, installs it for the SDK and brings the database up to
  * date (schema, dates, session sizes), as every start does. `close` disconnects.
  */
@@ -64,7 +64,7 @@ export {
   countDueCards,
   findSimilar,
 } from "../core/deck/index.js";
-export { listDeckStats, getDeckStats, deleteDeck, deckNames } from "../core/deck/index.js";
+export { listDeckStats, getDeckStats, deleteDeck, deckNames, ensureDeck, seedDemoDeck } from "../core/deck/index.js";
 
 export {
   startSession,

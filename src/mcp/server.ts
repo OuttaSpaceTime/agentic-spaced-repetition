@@ -5,6 +5,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import {
   openDeck,
+  ensureDeck,
   listDeckStats,
   getDeckStats,
   deleteDeck,
@@ -263,6 +264,19 @@ export function createServer(): McpServer {
         "Study calibration check: is the session asking questions at the right difficulty? Returns true_retention over the last 30 days (Anki's true-retention convention: reviews with elapsedDays >= 1, first review per card per local day, rated >= 3), the rating mix, and a verdict — over-difficult (below 80%), calibrated (80-90%), under-difficult (above 90%), or low-signal. low-signal means the number is not trustworthy yet: fewer than 50 eligible reviews, or more than 80% of ratings are Good, which is a grading-discrimination problem rather than a difficulty one. `marginal` flags a retention within 2 points of a band edge — soften the difficulty levers, do not switch them off. This verdict drives question difficulty only; it must never loosen the rating rubric, since the ratings are what produce the number.",
     },
     async () => j(await checkCalibration())
+  );
+
+  server.registerTool(
+    "create_deck",
+    {
+      description:
+        "Create a deck, or return the one that already has this name (created: false). Call it before the first create_card in a new deck: create_card takes the deck's id.",
+      inputSchema: {
+        name: z.string().describe("The deck's name, unique across the deck"),
+        description: z.string().optional().describe("What the deck holds; written only when the deck is created"),
+      },
+    },
+    async (args) => j(await ensureDeck(args.name, args.description))
   );
 
   server.registerTool(
@@ -748,14 +762,15 @@ export function createServer(): McpServer {
   return server;
 }
 
-async function main(): Promise<void> {
+/** Opens the deck and serves on stdio until stdin closes; `srs mcp` calls it. */
+export async function runMcpServer(): Promise<void> {
   await openDeck();
   await createServer().connect(new StdioServerTransport());
 }
 
 const isMain = /src[/\\]mcp[/\\]server\.[jt]s$|build[/\\]mcp[/\\]server\.js$/.test(process.argv[1]);
 if (isMain) {
-  main().catch((err: unknown) => {
+  runMcpServer().catch((err: unknown) => {
     console.error(err);
     process.exit(1);
   });

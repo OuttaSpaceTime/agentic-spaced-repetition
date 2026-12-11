@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 
 import { Command } from "commander";
-import { openDeck, databaseFile, getOverview, checkLoad, rescheduleEasyDays, dumpDatabase, restoreDatabase, localDay, PACKAGE_VERSION } from "../sdk/index.js";
+import { openDeck, seedDemoDeck, databaseFile, getOverview, checkLoad, rescheduleEasyDays, dumpDatabase, restoreDatabase, localDay, PACKAGE_VERSION } from "../sdk/index.js";
 
 const program = new Command();
 
 program
   .name("srs")
-  .description("Admin commands for the deck; studying and card work go through the MCP server and the app")
+  .description("The deck's servers and admin commands; studying and card work go through the MCP server and the app")
   .version(PACKAGE_VERSION);
 
 // Errors thrown from an action are printed by the run at the bottom, which
@@ -21,6 +21,20 @@ function intOption(value: string, flag: string, min: number): number {
   }
   return n;
 }
+
+// --- demo ---
+program
+  .command("demo")
+  .description("Add a small Demo deck (two plain cards, two code cards) to try a session with")
+  .action(async () => {
+    const seed = await seedDemoDeck();
+    if (seed.alreadySeeded) {
+      console.log("  The Demo deck already has cards; nothing added.");
+      return;
+    }
+    console.log(`  Added ${seed.created} card(s) to the Demo deck in ${databaseFile()}`);
+    for (const s of seed.skipped) console.log(`  Skipped the code card "${s.front}": ${s.reason}`);
+  });
 
 // --- overview ---
 program
@@ -76,6 +90,9 @@ program
     const result = restoreDatabase(target, file, { force: opts.force === true });
     console.log(`  Restored ${result.rows} rows across ${result.tables} table(s) from ${file} → ${target}`);
   });
+
+// `mcp` and `app` are dispatched by src/bin.ts before this file is loaded.
+program.addHelpText("after", "\nServers (stdio):\n  mcp    the MCP server, which an MCP client such as Claude Code starts\n  app    the app server: newline-delimited JSON, for programs");
 
 // Run
 void openDeck()

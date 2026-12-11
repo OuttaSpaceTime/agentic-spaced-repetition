@@ -1,0 +1,35 @@
+{
+  "name": "srs",
+  "version": "0.1.0",
+  "description": "Spaced repetition inside Claude Code: /srs:study reviews your due flashcards with Claude as the examiner, /srs:add-cards turns a topic into a few sharp cards. FSRS scheduling, code cards answered by running them, a local SQLite deck.",
+  "author": {
+    "name": "Felix Eschey"
+  },
+  "homepage": "https://github.com/OuttaSpaceTime/agentic-spaced-repetition",
+  "repository": "https://github.com/OuttaSpaceTime/agentic-spaced-repetition",
+  "license": "MIT",
+  "keywords": [
+    "spaced-repetition",
+    "flashcards",
+    "fsrs",
+    "anki",
+    "learning",
+    "mcp"
+  ],
+  "mcpServers": {
+    "srs": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "agentic-spaced-repetition",
+        "mcp"
+      ]
+    }
+  },
+  "network": {
+    "hosts": [
+      "registry.npmjs.org",
+      "huggingface.co"
+    ]
+  }
+}

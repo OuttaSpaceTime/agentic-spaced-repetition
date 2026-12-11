@@ -12,6 +12,24 @@ export async function createDeck(name: string, description?: string) {
   });
 }
 
+/**
+ * The deck with this name, made if there is none: what an agent calls before
+ * its first card, so asking twice never makes two. The name is trimmed and
+ * must not be empty; a description is only written on creation.
+ */
+export async function ensureDeck(
+  name: string,
+  description?: string
+): Promise<{ deck: { id: string; name: string; description: string | null }; created: boolean }> {
+  const trimmed = name.trim();
+  if (trimmed === "") throw new Error("A deck needs a name");
+  const db = getDb();
+  const existing = await db.deck.findUnique({ where: { name: trimmed } });
+  if (existing != null) return { deck: { id: existing.id, name: existing.name, description: existing.description }, created: false };
+  const made = await createDeck(trimmed, description);
+  return { deck: { id: made.id, name: made.name, description: made.description }, created: true };
+}
+
 /** Deck id -> name. A handful of decks, so one query beats a join per card. */
 export async function deckNames(): Promise<Map<string, string>> {
   const decks = await getDb().deck.findMany({ select: { id: true, name: true } });

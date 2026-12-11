@@ -52,7 +52,8 @@ export async function dispatch(
   }
 }
 
-async function main(): Promise<void> {
+/** Opens the deck and serves on stdio until stdin closes; `srs app` calls it. */
+export async function runAppServer(): Promise<void> {
   console.log = (...args: unknown[]) => console.error(...args);
   await openDeck();
   const handlers = createHandlers();
@@ -74,7 +75,7 @@ async function main(): Promise<void> {
 
 const isMain = /src[/\\]app[/\\]server\.[jt]s$|build[/\\]app[/\\]server\.js$/.test(process.argv[1]);
 if (isMain) {
-  main().catch((err: unknown) => {
+  runAppServer().catch((err: unknown) => {
     console.error(err);
     process.exit(1);
   });

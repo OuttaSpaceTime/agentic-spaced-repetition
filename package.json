@@ -1,11 +1,37 @@
 {
   "name": "agentic-spaced-repetition",
   "version": "0.1.0",
-  "description": "An FSRS spaced-repetition engine built for agents: a deck SDK with an MCP server, an app server and an admin CLI over it",
+  "description": "Spaced repetition for AI agents: an FSRS engine with an MCP server, code cards answered by running them, LLM grading and Anki-compatible scheduling",
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "spaced-repetition",
+    "fsrs",
+    "flashcards",
+    "anki",
+    "claude",
+    "claude-code",
+    "learning",
+    "srs"
+  ],
+  "author": "Felix Eschey",
+  "homepage": "https://github.com/OuttaSpaceTime/agentic-spaced-repetition#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OuttaSpaceTime/agentic-spaced-repetition.git"
+  },
+  "bugs": {
+    "url": "https://github.com/OuttaSpaceTime/agentic-spaced-repetition/issues"
+  },
   "license": "MIT",
   "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
   "bin": {
-    "srs": "./build/cli/index.js"
+    "srs": "./build/bin.js",
+    "agentic-spaced-repetition": "./build/bin.js"
   },
   "scripts": {
     "build": "tsc",
@@ -16,12 +42,13 @@
     "test:watch": "vitest",
     "dev:cli": "tsx src/cli/index.ts",
     "dev:mcp": "tsx src/mcp/server.ts",
-    "dev:app": "tsx src/app/server.ts"
+    "dev:app": "tsx src/app/server.ts",
+    "postinstall": "prisma generate",
+    "prepack": "rm -rf build && tsc"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.3.0",
     "@electric-sql/pglite": "^0.4.1",
-    "@huggingface/transformers": "^3.0.0",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "@prisma/adapter-better-sqlite3": "^7.6.0",
     "@prisma/client": "^7.6.0",
@@ -33,6 +60,7 @@
     "zod": "^3.23.0"
   },
   "optionalDependencies": {
+    "@huggingface/transformers": "^3.0.0",
     "@typescript/typescript-linux-arm64": "^7.0.2",
     "@typescript/typescript-linux-x64": "^7.0.2"
   },
@@ -46,5 +74,13 @@
     "typescript": "^5.9.3",
     "typescript-language-server": "^6.0.2",
     "vitest": "^3.0.0"
-  }
+  },
+  "files": [
+    "build/",
+    "!build/**/*.map",
+    "!build/**/*.d.ts",
+    "prisma/schema.prisma",
+    "prisma.config.ts",
+    "CHANGELOG.md"
+  ]
 }

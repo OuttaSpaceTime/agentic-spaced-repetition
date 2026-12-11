@@ -1,6 +1,7 @@
 import { execFileSync } from "child_process";
 import { createHash } from "crypto";
 import { copyFileSync, existsSync, readFileSync, statSync } from "fs";
+import { createRequire } from "module";
 import { join } from "path";
 import type { PrismaClient } from "@prisma/client";
 import { clientUrl, ROOT } from "./client.js";
@@ -59,7 +60,10 @@ export async function syncSchema(db: PrismaClient, opts: SyncOptions = {}): Prom
 /** `prisma db push`, quietly: the servers' stdout is their protocol. */
 function prismaPush(dbUrl: string): void {
   try {
-    execFileSync(join(ROOT, "node_modules", ".bin", "prisma"), ["db", "push"], {
+    // Prisma's CLI wherever npm put it: in this checkout's node_modules, or hoisted
+    // beside this package when it was installed as a dependency or through npx.
+    const cli = createRequire(import.meta.url).resolve("prisma/build/index.js");
+    execFileSync(process.execPath, [cli, "db", "push"], {
       cwd: ROOT,
       env: { ...process.env, DATABASE_URL: dbUrl },
       stdio: ["ignore", "pipe", "pipe"],

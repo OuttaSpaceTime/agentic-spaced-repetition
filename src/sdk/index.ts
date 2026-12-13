@@ -106,6 +106,7 @@ export {
   type ExerciseResult,
   type ExerciseView,
 } from "../core/exercises/index.js";
+export { runCode, RUN_TIMEOUT_RANGE, type RunCodeResult } from "./code.js";
 
 // Plain-data readers and the sync writer, for callers outside TypeScript.
 export { cardRecords, reviewRecords, tombstoneIds } from "../core/deck/index.js";

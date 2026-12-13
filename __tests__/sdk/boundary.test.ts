@@ -38,11 +38,13 @@ describe("SDK boundary", () => {
     ]);
   });
 
+  // `../sdk/code.js` is the facade's code-running part, which the code-only app server uses so that no
+  // database module is in its import graph (__tests__/app/code-server-graph.test.ts).
   for (const dir of ["src/mcp", "src/app", "src/cli"]) {
-    it(`${dir} reaches the parent tree only through ../sdk/index.js`, () => {
+    it(`${dir} reaches the parent tree only through the SDK facade`, () => {
       for (const file of sources(dir)) {
         const parents = relativeSpecifiers(readFileSync(file, "utf-8")).filter((s) => s.startsWith("../"));
-        for (const spec of parents) expect(spec, file).toBe("../sdk/index.js");
+        for (const spec of parents) expect(["../sdk/index.js", "../sdk/code.js"], file).toContain(spec);
       }
     });
   }

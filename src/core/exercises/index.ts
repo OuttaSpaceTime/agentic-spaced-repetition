@@ -5,5 +5,6 @@
  * files here can be renamed, split or merged without touching their callers.
  */
 export * from "./exercises.js";
+export * from "./run-code.js";
 export * from "./runners.js";
 export * from "./sandbox.js";

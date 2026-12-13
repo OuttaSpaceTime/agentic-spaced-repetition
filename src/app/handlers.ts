@@ -50,6 +50,12 @@ import {
   type ExerciseView,
   type GradeCall,
 } from "../sdk/index.js";
+import { createCodeHandlers } from "./code-handlers.js";
+import type { Handler } from "./jsonlines.js";
+import { optBool, optNum, optString, optStrings, str } from "./params.js";
+
+export { MAX_CONCURRENT_RUNS, createCodeHandlers } from "./code-handlers.js";
+export type { Handler } from "./jsonlines.js";
 
 /**
  * What the Omvida app can ask of the deck: the /study loop's MCP tools, reshaped
@@ -128,41 +134,6 @@ export function toAppNote(note: DbCardNote): { cardId: string; body: string; cre
   return { cardId: note.cardId, body: note.body, createdAt: note.createdAt.toISOString() };
 }
 
-function str(params: Record<string, unknown>, key: string): string {
-  const v = params[key];
-  if (typeof v !== "string" || v === "") throw new Error(`missing parameter: ${key}`);
-  return v;
-}
-
-function optStrings(params: Record<string, unknown>, key: string): string[] | undefined {
-  const v = params[key];
-  if (v == null) return undefined;
-  if (!Array.isArray(v) || !v.every((x) => typeof x === "string")) throw new Error(`parameter ${key} must be an array of strings`);
-  return v;
-}
-
-function optString(params: Record<string, unknown>, key: string): string | undefined {
-  const v = params[key];
-  if (v == null) return undefined;
-  if (typeof v !== "string") throw new Error(`parameter ${key} must be a string`);
-  return v;
-}
-
-function optBool(params: Record<string, unknown>, key: string): boolean | undefined {
-  const v = params[key];
-  if (v == null) return undefined;
-  if (typeof v !== "boolean") throw new Error(`parameter ${key} must be a boolean`);
-  return v;
-}
-
-function optNum(params: Record<string, unknown>, key: string): number | undefined {
-  const v = params[key];
-  if (v == null) return undefined;
-  if (typeof v !== "number" || !Number.isFinite(v)) throw new Error(`parameter ${key} must be a number`);
-  return v;
-}
-
-export type Handler = (params: Record<string, unknown>) => Promise<unknown>;
 
 export function createHandlers(deps: { gradeCall?: GradeCall } = {}): Record<string, Handler> {
   const grader = new Grader(deps.gradeCall);
@@ -175,6 +146,8 @@ export function createHandlers(deps: { gradeCall?: GradeCall } = {}): Record<str
     latestHint = null;
   };
   return {
+    ...createCodeHandlers(),
+
     overview: async (p) => getOverview({ pendingLimit: optNum(p, "pendingLimit") }),
 
     // The load check (core/load): the last weeks, the forecast under Anki's

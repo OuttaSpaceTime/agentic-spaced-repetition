@@ -12,6 +12,14 @@
 - `@huggingface/transformers` is an optional dependency: duplicate detection by meaning is skipped
   where it can't install, and word overlap still runs.
 - Fixed: Postgres code cards crashed on Node 22 and 24.
+- App server: `runCode {lang, code, timeoutMs?, runId?}` runs a free snippet, not a card, in the code
+  cards' sandbox and answers `{stdout, stderr, displays?, error?, durationMs, timedOut, stopped,
+  outputCut}`; `stopRun {runId}` stops one. Up to four run at once (more is refused). Additive: no
+  existing method changed. For programs that run code that is not a card (omdialog's code cells).
+- `srs code` (`src/app/code-server.ts`): the app server's `runCode` and `stopRun` alone, with no deck,
+  so a program that only runs code cannot reach `master.db`: no database module is in its import graph.
+  A run stopped before its sandbox exists never starts, and ending the server removes the folders and
+  kills the sandboxes of runs in flight.
 
 ## 0.1.0
 

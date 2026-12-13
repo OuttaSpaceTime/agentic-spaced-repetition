@@ -1,7 +1,9 @@
 #!/usr/bin/env node
-import { createInterface } from "node:readline";
 import { openDeck } from "../sdk/index.js";
-import { createHandlers, type Handler } from "./handlers.js";
+import { createHandlers } from "./handlers.js";
+import { dispatch, serve } from "./jsonlines.js";
+
+export { dispatch };
 
 /**
  * The Omvida app's connection to the deck: newline-delimited JSON over stdio.
@@ -22,55 +24,11 @@ import { createHandlers, type Handler } from "./handlers.js";
  * protocol, so anything else that would print goes to stderr.
  */
 
-export async function dispatch(
-  handlers: Record<string, Handler>,
-  line: string
-): Promise<string | null> {
-  if (line.trim() === "") return null;
-  let req: { id?: unknown; method?: unknown; params?: unknown };
-  try {
-    req = JSON.parse(line) as typeof req;
-  } catch {
-    return JSON.stringify({ id: null, error: { message: "request is not JSON" } });
-  }
-  const id = typeof req.id === "number" || typeof req.id === "string" ? req.id : null;
-  const method = typeof req.method === "string" ? req.method : "";
-  const handler = Object.prototype.hasOwnProperty.call(handlers, method) ? handlers[method] : undefined;
-  if (handler === undefined) {
-    return JSON.stringify({ id, error: { message: `unknown method: ${method}` } });
-  }
-  const params =
-    req.params != null && typeof req.params === "object" && !Array.isArray(req.params)
-      ? (req.params as Record<string, unknown>)
-      : {};
-  try {
-    const result = await handler(params);
-    return JSON.stringify({ id, result: result ?? null });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return JSON.stringify({ id, error: { message } });
-  }
-}
-
 /** Opens the deck and serves on stdio until stdin closes; `srs app` calls it. */
 export async function runAppServer(): Promise<void> {
   console.log = (...args: unknown[]) => console.error(...args);
   await openDeck();
-  const handlers = createHandlers();
-
-  const write = (s: string): void => {
-    process.stdout.write(s + "\n");
-  };
-  write(JSON.stringify({ ready: true }));
-
-  const rl = createInterface({ input: process.stdin });
-  rl.on("line", (line) => {
-    void dispatch(handlers, line).then((out) => {
-      if (out != null) write(out);
-    });
-  });
-  // The app quitting closes stdin; that is the whole shutdown protocol.
-  rl.on("close", () => process.exit(0));
+  serve(createHandlers());
 }
 
 const isMain = /src[/\\]app[/\\]server\.[jt]s$|build[/\\]app[/\\]server\.js$/.test(process.argv[1]);

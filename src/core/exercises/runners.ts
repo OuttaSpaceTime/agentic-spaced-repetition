@@ -470,7 +470,8 @@ Promise.all([typeErrors(), compiled()])
  * order matters says ORDER BY. Each case runs in a transaction rolled back after, so
  * an UPDATE in one doesn't change the next. A bigint comes as a number when it fits,
  * a date as its ISO text, and a numeric as the text Postgres prints, which is what
- * the goal has to be.
+ * the goal has to be. The source's own result sets (a SELECT in it) come back as `tables`,
+ * for a snippet run as a snippet; a card ignores them.
  */
 const POSTGRES_HARNESS = (pglitePath: string): string => String.raw`
 import { PGlite } from ${JSON.stringify(pglitePath)};
@@ -486,6 +487,34 @@ const shown = (value) => { const t = JSON.stringify(value); return t.length > 16
 const message = (e) => String(e && e.message ? e.message : e);
 // Deep, so a jsonb object's keys are in Postgres's order, not the order the goal was typed in.
 const same = (a, b) => util.isDeepStrictEqual(a, b);
+
+// What the source's own statements returned, for a snippet run for its output (run-code.ts):
+// every statement that gave columns, a screenful of rows each. A card ignores it. Each value is
+// cut like \`shown()\` cuts one (16 KiB), and the lot is held to a budget of characters, so a
+// SELECT of a huge value or of a hundred big rows cannot grow the verdict (4 MiB) past what the
+// run can send: rows past the budget are left out, and \`total\` still says how many there were.
+const TABLE_BUDGET = 256 * 1024;
+function cellText(value) {
+  if (typeof value === "string") return value.length > 16384 ? value.slice(0, 16384) + "... (cut off)" : value;
+  const text = JSON.stringify(value);
+  return text !== undefined && text.length > 16384 ? text.slice(0, 16384) + "... (cut off)" : value;
+}
+function tablesOf(results) {
+  let left = TABLE_BUDGET;
+  return results
+    .filter((r) => r.fields.length > 0)
+    .slice(0, 20)
+    .map((r) => {
+      const rows = [];
+      for (const row of plain(r.rows.slice(0, 200))) {
+        const cells = row.map(cellText);
+        left -= cells.reduce((sum, c) => sum + (typeof c === "string" ? c.length : String(c).length) + 2, 0);
+        if (left < 0) break;
+        rows.push(cells);
+      }
+      return { columns: r.fields.map((f) => f.name), rows, total: r.rows.length };
+    });
+}
 
 function parseGoal(text) {
   return plain(vm.runInNewContext("(" + text + "\n)", {}, { timeout: 1000 }));
@@ -517,11 +546,12 @@ async function run() {
     try { await db.exec(input.setup); }
     catch (e) { return { error: "setup: " + message(e), cases: [] }; }
   }
-  try { await db.exec(input.source); }
+  let tables = [];
+  try { tables = tablesOf(await db.exec(input.source, { rowMode: "array" })); }
   catch (e) { return { error: "main.sql: " + message(e), cases: [] }; }
   const cases = [];
   for (let i = 0; i < input.cases.length; i++) cases.push(await judge(db, input.cases[i], i));
-  return { error: null, cases };
+  return { error: null, cases, tables };
 }
 
 const result = await run();

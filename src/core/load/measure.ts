@@ -1,6 +1,7 @@
 import { getDb } from "../../db/client.js";
 import { NEW_CARD_WHERE } from "../deck/index.js";
 import { isRestDay, localDay, startOfLocalDay } from "../scheduling/index.js";
+import { introducedIn } from "../study/index.js";
 
 /** The days the measurement looks back over, ending yesterday: today is still under way. */
 export const MEASURE_WINDOW_DAYS = 30;
@@ -57,7 +58,8 @@ export async function measureLoad(now: Date = new Date(), easyDays?: readonly nu
   const from = startOfLocalDay(now, MEASURE_WINDOW_DAYS);
   const rows = await db.review.findMany({
     where: { reviewedAt: { gte: from, lt: to } },
-    select: { cardId: true, responseMs: true, reviewedAt: true },
+    select: { cardId: true, responseMs: true, reviewedAt: true, state: true },
+    orderBy: { reviewedAt: "asc" },
   });
   const days = new Set(rows.map((r) => localDay(r.reviewedAt)));
   let plannedDays = 0;
@@ -80,8 +82,9 @@ export async function measureLoad(now: Date = new Date(), easyDays?: readonly nu
     timed.length === 0 ? null : timed.reduce((s, r) => s + Math.min(r.responseMs as number, MAX_COUNTED_RESPONSE_MS), 0) / timed.length / 1000;
   const reviewsPerDay = rows.length / MEASURE_WINDOW_DAYS;
 
-  // A card is new in the window when its first review ever falls in it.
-  const ids = [...new Set(rows.map((r) => r.cardId))];
+  // A card is new in the window when its first review ever falls in it, and it
+  // was new then (`introducedIn`).
+  const ids = introducedIn(rows);
   const before = new Set(
     (
       await db.review.findMany({

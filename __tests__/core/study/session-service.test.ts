@@ -1132,6 +1132,16 @@ describe("Anki's daily limits", () => {
     await getDb().config.delete({ where: { id: "default" } });
   });
 
+  it("does not count a learned card without history as new", async () => {
+    for (const card of await seedCards(5, { state: State.Review, due: new Date(Date.now() + MS_PER_DAY), stability: 5 })) {
+      await getDb().review.create({ data: { cardId: card.id, rating: 3, stability: 5, difficulty: 5, elapsedDays: 1, state: State.Review } });
+    }
+    await seedCards(10);
+    await getDb().config.upsert({ where: { id: "default" }, create: { id: "default", newPerDay: 5 }, update: { newPerDay: 5 } });
+
+    expect((await startSession()).newCount).toBe(5);
+  });
+
   it("says how many due reviews the limit holds back, and never holds back learning steps", async () => {
     await limits(10, 0);
     await dueReviews(3);

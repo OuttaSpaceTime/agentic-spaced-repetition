@@ -55,14 +55,32 @@ export interface AheadSettings {
 }
 
 /**
- * Distinct cards first studied in [from, to): new on their first review, as
- * Anki counts them. Rest days' new cards are what the study days after lend.
+ * The cards of `rows` (oldest first) that were new to the learner at their
+ * first one: not in Review or Relearning then. A card can reach the deck from
+ * Anki already learned and with no history, and its next review is the first
+ * row here; counted as new, four of those filled a limit of five (2026-12-21).
+ * A row with no state (from before it was kept) counts as new, as it always did.
+ */
+export function introducedIn(rows: readonly { cardId: string; state: number | null }[]): string[] {
+  const first = new Map<string, number | null>();
+  for (const r of rows) if (!first.has(r.cardId)) first.set(r.cardId, r.state);
+  return [...first].filter(([, state]) => state !== State.Review && state !== State.Relearning).map(([id]) => id);
+}
+
+/**
+ * Distinct cards first studied in [from, to): new on their first review
+ * (`introducedIn`), as Anki counts them. Rest days' new cards are what the
+ * study days after lend.
  */
 export async function newCardsStudiedBetween(from: Date, to: Date): Promise<number> {
   const db = getDb();
-  const ids = (
-    await db.review.findMany({ where: { reviewedAt: { gte: from, lt: to } }, select: { cardId: true }, distinct: ["cardId"] })
-  ).map((r) => r.cardId);
+  const ids = introducedIn(
+    await db.review.findMany({
+      where: { reviewedAt: { gte: from, lt: to } },
+      select: { cardId: true, state: true },
+      orderBy: { reviewedAt: "asc" },
+    }),
+  );
   if (ids.length === 0) return 0;
   const seenBefore = await db.review.findMany({
     where: { cardId: { in: ids }, reviewedAt: { lt: from } },

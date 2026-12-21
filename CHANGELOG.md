@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed: a learned card with no earlier review row (from Anki) counted against the day's new-card
+  limit, so later sessions brought no new cards.
 - Sessions: a repeat (learning or relearning step) now comes before the new cards; a card the
   session introduced still repeats at the end. A new session also takes in the steps falling due
   later the same day, ahead of the new cards.

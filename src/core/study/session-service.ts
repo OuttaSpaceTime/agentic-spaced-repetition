@@ -10,7 +10,7 @@ import {
 } from "../scheduling/index.js";
 import { dueReviewWhere, NEW_CARD_WHERE } from "../deck/index.js";
 import { newCardAllowance } from "./new-allowance.js";
-import { newBorrowedToday, planAhead, type AheadPlan } from "./study-ahead.js";
+import { newBorrowedToday, newCardsStudiedBetween, planAhead, type AheadPlan } from "./study-ahead.js";
 import { isRestDay, type DailyLimits } from "../scheduling/index.js";
 import { MS_PER_DAY, startOfLocalDay } from "../scheduling/index.js";
 import type { MasterConfig, SessionQueueItem, SessionAdjustment } from "../types.js";
@@ -210,24 +210,17 @@ function dailyLimits(saved: Pick<Config, "newPerDay" | "reviewsPerDay" | "newCar
 
 /**
  * Cards studied since local midnight, as Anki's limits count them: each card
- * once, new if today holds its first review ever, a review otherwise.
+ * once, new if today introduced it (`newCardsStudiedBetween`), a review otherwise.
  * shortcut: one count over every deck, which is Anki's per-deck limit while all
  * cards live in one deck; scope it by deck if they ever spread out.
  */
 async function studiedToday(now: Date): Promise<{ newCards: number; reviews: number }> {
-  const db = getDb();
   const midnight = startOfLocalDay(now);
-  const ids = (
-    await db.review.findMany({ where: { reviewedAt: { gte: midnight } }, select: { cardId: true }, distinct: ["cardId"] })
-  ).map((r) => r.cardId);
-  const reviews = (
-    await db.review.findMany({
-      where: { cardId: { in: ids }, reviewedAt: { lt: midnight } },
-      select: { cardId: true },
-      distinct: ["cardId"],
-    })
-  ).length;
-  return { newCards: ids.length - reviews, reviews };
+  const [cards, newCards] = await Promise.all([
+    getDb().review.findMany({ where: { reviewedAt: { gte: midnight } }, select: { cardId: true }, distinct: ["cardId"] }),
+    newCardsStudiedBetween(midnight, startOfLocalDay(now, -1)),
+  ]);
+  return { newCards, reviews: cards.length - newCards };
 }
 
 export interface StartSessionResult {

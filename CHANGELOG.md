@@ -5,6 +5,10 @@
 - Sessions: a repeat (learning or relearning step) now comes before the new cards; a card the
   session introduced still repeats at the end. A new session also takes in the steps falling due
   later the same day, ahead of the new cards.
+- App server: a code card's hint names only what is missing, never what to do, and one that says part
+  of the hidden answer is asked for again. `hintExercise` now also answers `lowersRating`: false for a
+  slip of syntax alone. Pass that as `runExercise`'s `hinted`, so only a gap in understanding (or an
+  empty blank) rates a pass Hard.
 - Installable from npm: `npx agentic-spaced-repetition mcp` runs the MCP server, `srs app` the app
   server. An installed package keeps its deck in `~/.local/share/agentic-spaced-repetition/deck.db`
   (or `$XDG_DATA_HOME`); a checkout keeps `prisma/master.db`.

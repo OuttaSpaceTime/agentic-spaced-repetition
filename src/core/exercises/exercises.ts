@@ -27,6 +27,8 @@ export { LANGS, type Lang } from "./runners.js";
  * forgetting was what its users minded most. A pass after a hint is Hard
  * (HINTED_PASS_RATING): the developer chose that on 2026-12-07, since needing
  * help is partial recall, Anki's meaning of Hard, where a wrong try is not.
+ * A hint about a slip of syntax alone is not that kind of help, and leaves a
+ * pass Good (claude/hints.ts's `lowersRating`, 2026-12-21).
  * These three numbers are the whole of the rule: nothing here grades by
  * attempts, and no Claude call is made (a hint's is claude/hints.ts's).
  *
@@ -381,8 +383,8 @@ const emptyResult = (status: ExerciseStatus): ExerciseResult => ({
 
 /**
  * One try at a card. Refuses nothing: a wrong answer is an answer. `signal` stops
- * a run nobody waits for; `hinted` says a hint was shown on this card, which makes
- * a pass Hard. The caller says so, as it holds the try: the server keeps no state
+ * a run nobody waits for; `hinted` says a hint that lowers the rating was shown on
+ * this card, which makes a pass Hard. The caller says so, as it holds the try: the server keeps no state
  * per card between calls.
  */
 export async function runExercise(

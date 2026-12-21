@@ -617,7 +617,11 @@ describe("code cards", () => {
   it("hintExercise runs the answers as they stand and sends them, with the solution and the hints before", async () => {
     const cardId = await codeCard();
     sent.length = 0;
-    const res = (await call("hintExercise", { cardId, answers: ["3"], previous: ["It is about the multiplier."] })) as { hint: string };
+    const res = (await call("hintExercise", { cardId, answers: ["3"], previous: ["It is about the multiplier."] })) as {
+      hint: string;
+      lowersRating: boolean;
+    };
+    expect(res.lowersRating).toBe(true);
     expect(res.hint).toBe("Look at what the multiplier must be.");
     expect(sent).toHaveLength(1);
     expect(sent[0]).toContain("n * {{c1::2}}");

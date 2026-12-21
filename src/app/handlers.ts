@@ -232,7 +232,7 @@ export function createHandlers(deps: { gradeCall?: GradeCall } = {}): Record<str
     undoReview: async (p) => undoLastReview(str(p, "sessionId")),
 
     // A code card's try: its result, and on a pass the rating to write, Hard
-    // with `hinted` (a hint was shown on the card). A newer run stops the last
+    // with `hinted` (a hint that lowers the rating was shown on the card). A newer run stops the last
     // one: an endless loop checked twice would otherwise keep a spinning process
     // per check, each until the timeout. The app sends a run only after dropping
     // interest in the one before.
@@ -249,7 +249,8 @@ export function createHandlers(deps: { gradeCall?: GradeCall } = {}): Record<str
 
     // A hint on a code card (core/exercise-hints.ts): the answers as they stand,
     // run here rather than taken from the app, so the hint speaks to the code
-    // itself, and `previous`, the hints already shown, so it goes a step further.
+    // itself, and `previous`, the hints already shown, so it doesn't repeat one.
+    // Its `lowersRating` is what the app later passes runExercise as `hinted`.
     hintExercise: async (p) => {
       endHint();
       const claim = new AbortController();

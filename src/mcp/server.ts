@@ -143,7 +143,7 @@ export function createServer(): McpServer {
     "get_next_card",
     {
       description:
-        "Get the next card in the current study session. Includes `position` (1-based) and `total` (current session size) for a `Card position/total` line; `total` grows by one whenever submit_review returns intraDay: true, since that card is re-queued at the end. `repeat: true` marks a re-served intra-day learning repeat. A code card also carries `exercise`: what to show, with no answers in it; its answers are checked with run_code_card. A served card that has lapsed 5+ times comes back with a `leech` field ({lapses, mustResolve: true}) and stops the loop: the next call to this tool errors until that card is rewritten (update_card), split (create_card with inheritFrom, then delete_card), deleted, or kept as-is via resolve_leech.",
+        "Get the next card in the current study session. Includes `position` (1-based) and `total` (current session size) for a `Card position/total` line; `total` grows by one whenever submit_review returns intraDay: true, since that card is re-queued (a new card's repeat at the end, any other before the next new card). `repeat: true` marks a re-served intra-day learning repeat. A code card also carries `exercise`: what to show, with no answers in it; its answers are checked with run_code_card. A served card that has lapsed 5+ times comes back with a `leech` field ({lapses, mustResolve: true}) and stops the loop: the next call to this tool errors until that card is rewritten (update_card), split (create_card with inheritFrom, then delete_card), deleted, or kept as-is via resolve_leech.",
       inputSchema: { sessionId: z.string() },
     },
     async (args) => {

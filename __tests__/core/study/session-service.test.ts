@@ -575,6 +575,45 @@ describe("session-service", () => {
       expect(await getNextCard(session.id)).toBeNull();
     });
 
+    async function answer(sessionId: string, rating: Grade) {
+      const card = await getNextCard(sessionId);
+      await submitReview(sessionId, card!.id, rating);
+      return card!.id;
+    }
+
+    it("repeats a review card before the new cards, and a new card at the end", async () => {
+      const [first] = await seedReviewCard();
+      const [second] = await seedReviewCard();
+      const [fresh, other] = await seedCards(2);
+      const session = await startSession();
+
+      const lapsed = await answer(session.id, Rating.Again);
+      const passed = await answer(session.id, Rating.Good);
+      expect([lapsed, passed].sort()).toEqual([first.id, second.id].sort());
+      expect(await answer(session.id, Rating.Good)).toBe(lapsed);
+      expect(await answer(session.id, Rating.Good)).toBe(fresh.id);
+      expect(await answer(session.id, Rating.Easy)).toBe(other.id);
+      expect(await answer(session.id, Rating.Easy)).toBe(fresh.id);
+      expect(await getNextCard(session.id)).toBeNull();
+    });
+
+    it("takes in the steps due later today, ahead of the new cards", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(new Date(2026, 9, 7, 9, 0));
+        const [review] = await seedReviewCard();
+        const [fresh] = await seedCards(1);
+        const [step] = await seedCards(1, { state: State.Learning, due: new Date(2026, 9, 7, 9, 5), stability: 1 });
+        await seedCards(1, { state: State.Learning, due: new Date(2026, 9, 8, 0, 5), stability: 1 });
+
+        const session = await startSession();
+
+        expect(session.queue.map((item) => item.cardId)).toEqual([review.id, step.id, fresh.id]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("marks the re-queued item with the learning_repeat reason", async () => {
       await seedReviewCard();
       const session = await startSession();

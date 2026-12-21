@@ -310,6 +310,23 @@ export async function startSession(
     reviewQueue.push({ cardId: card.id, reason: "due_review" });
   }
 
+  // Learning steps later today come in too, after the due reviews and ahead of
+  // the new cards, uncapped like the due ones. A session that ended with repeats
+  // still queued would otherwise finish, and have them fall due one by one in
+  // the minutes after it. Anki learns ahead by 20 minutes; the rest of the day
+  // here, so that one sitting is the end of them.
+  const pendingSteps = await db.card.findMany({
+    where: {
+      suspended: false,
+      state: { in: [State.Learning, State.Relearning] },
+      due: { gt: now, lt: startOfLocalDay(now, -1) },
+      ...scope,
+    },
+    orderBy: { due: "asc" },
+    select: { id: true },
+  });
+  for (const card of pendingSteps) reviewQueue.push({ cardId: card.id, reason: "due_review" });
+
   // New cards fill the session up to its size (the review cap), and never fewer
   // than MIN_NEW_PER_SESSION, so a full queue of reviews still brings a few
   // in: 30 due make 30 + 3, 8 due make 8 + 22. The day's limit caps both.
@@ -423,7 +440,7 @@ export async function getNextCardOrBlock(sessionId: string): Promise<NextCard> {
     state.pointer += 1;
     state.dropped += 1;
     skippedDeleted = true;
-    if (state.newRoom !== undefined && (item.reason === "new_card" || item.reason === "unguided_priority")) state.newRoom += 1;
+    if (state.newRoom !== undefined && introducesCard(item)) state.newRoom += 1;
     await topUpNewCard(state);
   }
 
@@ -486,6 +503,25 @@ async function topUpNewCard(state: SessionState): Promise<void> {
     state.queue.push({ cardId: replacement.id, reason: "new_card" });
     if (state.newRoom !== undefined) state.newRoom -= 1;
   }
+}
+
+/**
+ * The queue with the current card's repeat in it, however many minutes its step
+ * is. A card the session brought in as new repeats at the end. Any other
+ * repeats once the reviews are through, before the next new card: what is
+ * being relearned is settled before more is taken on.
+ */
+function withRepeat(state: SessionState, cardId: string): SessionQueueItem[] {
+  const served = state.queue.slice(0, state.pointer + 1);
+  const isNew = served.some((item) => item.cardId === cardId && introducesCard(item));
+  const nextNew = isNew ? -1 : state.queue.findIndex((item, i) => i > state.pointer && item.reason === "new_card");
+  const at = nextNew === -1 ? state.queue.length : nextNew;
+  return [...state.queue.slice(0, at), { cardId, reason: "learning_repeat" }, ...state.queue.slice(at)];
+}
+
+/** A queue item that brings a New card into the session. */
+function introducesCard(item: SessionQueueItem): boolean {
+  return item.reason === "new_card" || item.reason === "unguided_priority";
 }
 
 export type ReviewSchedule = {
@@ -572,7 +608,7 @@ export async function submitReview(
     reviewed: state.reviewed + 1,
     goodCount: state.goodCount + (isGood ? 1 : 0),
     // An intra-day learning step repeats the card later this session.
-    queue: schedule.intraDay ? [...state.queue, { cardId, reason: "learning_repeat" }] : state.queue,
+    queue: schedule.intraDay ? withRepeat(state, cardId) : state.queue,
   };
 
   const [, review] = await db.$transaction([
